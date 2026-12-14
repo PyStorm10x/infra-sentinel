@@ -22,11 +22,11 @@ dependencies = [
     "alembic>=1.14.0",
     # Cache & Vector DB
     "redis>=5.2.0",
-    "chromadb>=0.6.0",
+    "chromadb>=0.6.0,<0.7",
     # System metrics
     "psutil>=6.1.0",
     # AI / ML
-    "gigachat>=0.1.0",
+    "gigachat>=0.1.0,<0.2",
     "scikit-learn>=1.6.0",
     # HTTP client
     "httpx>=0.28.0",

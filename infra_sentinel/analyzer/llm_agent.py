@@ -181,7 +181,7 @@ class LLMIncidentAgent:
 
             embeddings = []
             for text in texts:
-                result = chat.embeddings(text=text)
+                result = chat.embeddings(texts=[text])
                 # Структура ответа может отличаться в разных версиях библиотеки,
                 # поэтому проверяются оба варианта: объект с атрибутом data
                 # и обычный словарь.
@@ -364,8 +364,8 @@ Rules:
 - mitre_technique_id must be a valid MITRE ID or 'unknown'
 """
 
-            response = chat(
-                messages=[{"role": "user", "content": prompt}],
+            response = chat.chat(
+                {"messages": [{"role": "user", "content": prompt}]},
             )
 
             # Разбор ответа: библиотека может вернуть объект с полем choices
@@ -373,8 +373,8 @@ Rules:
             content = ""
             if hasattr(response, "choices") and response.choices:
                 content = response.choices[0].message.content or ""
-            elif isinstance(response, dict):
-                content = response.get("content", "") or ""
+            elif isinstance(response, dict) and response.get("choices"):
+                content = response["choices"][0]["message"]["content"] or ""
 
             # Модель иногда всё же оборачивает JSON в блоки кода, несмотря
             # на запрет в промпте. Такие обёртки снимаются до разбора.
