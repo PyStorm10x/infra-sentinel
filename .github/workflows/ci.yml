@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Cancel superseded runs on the same ref to save CI minutes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install ruff
+        run: python -m pip install --upgrade pip && pip install "ruff>=0.8.0"
+
+      - name: Check formatting and lint rules
+        run: |
+          ruff check .
+          ruff format --check .
+
+  test:
+    name: Test (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      # The suite must never reach a real database: tests stub the session
+      # factory, so no service containers are required here.
+      - name: Run tests
+        run: pytest -v --tb=short
+
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-results
+          path: .pytest_cache/
+          if-no-files-found: ignore
+
+  docker-build:
+    name: Build images (${{ matrix.service }})
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each service has its own Dockerfile; build all of them so a broken
+        # image is caught before it reaches a deploy.
+        service: [api, collector, analyzer]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # `push: false` keeps this job CI-only: publishing needs registry
+      # credentials that are intentionally not required here.
+      - name: Build ${{ matrix.service }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.${{ matrix.service }}
+          push: false
+          tags: infra-sentinel-${{ matrix.service }}:ci
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,scope=${{ matrix.service }},mode=max
+
+      # Smoke-test the built image: importing the entrypoint fails fast on a
+      # missing dependency or a broken package layout.
+      - name: Verify ${{ matrix.service }} image imports
+        run: |
+          docker run --rm --entrypoint python infra-sentinel-${{ matrix.service }}:ci \
+            -c "import infra_sentinel; print('ok')"

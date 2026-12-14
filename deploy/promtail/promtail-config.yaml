@@ -1,0 +1,71 @@
+# Promtail ships container logs to Loki.
+#
+# Containers are discovered through the Docker API instead of a static file
+# list, so a new service appears in Loki without restarting Promtail.
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+  log_level: info
+
+positions:
+  # Remembered read offsets, stored in the Promtail data volume.
+  filename: /positions/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+    batchwait: 1s
+    batchsize: 1048576
+    backoff_config:
+      min_period: 500ms
+      max_period: 5s
+      max_retries: 10
+
+scrape_configs:
+  - job_name: docker-containers
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 15s
+    relabel_configs:
+      # Drop Docker's internal bookkeeping containers.
+      - source_labels: [__meta_docker_container_name]
+        regex: "/(promtail|portainer)"
+        action: drop
+
+      # Label by the compose service name so Loki queries can filter per service.
+      - source_labels: [__meta_docker_container_label_com_docker_compose_service]
+        target_label: service
+      - source_labels: [__meta_docker_container_name]
+        regex: "/(.*)"
+        target_label: container
+      - source_labels: [__meta_docker_container_label_com_docker_compose_project]
+        target_label: project
+
+    pipeline_stages:
+      - docker: {}
+
+      # Promtail cannot parse the application's own format, so the raw line is
+      # kept as-is and only a timestamp is extracted when Docker provides one.
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+          fallback_formats:
+            - RFC3339
+            - "2006-01-02 15:04:05,000"
+
+      # The analyzer emits incidents as a JSON payload appended to a prefixed
+      # log line ("2026-... [logger] INFO: {\"id\": ...}"). Extract the object
+      # first, then parse it so Grafana can filter by severity without regex on
+      # raw text. The regex is unanchored because the line has a log prefix.
+      # Lines without a JSON object simply pass through unparsed.
+      - regex:
+          expression: '(?P<json_body>\{.*\})'
+      - json:
+          source: json_body
+          expressions:
+            severity: severity
+            incident_type: incident_type
+            status: status
+      - labels:
+          severity:
+          incident_type:
+          status:

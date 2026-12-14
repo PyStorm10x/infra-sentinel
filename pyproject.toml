@@ -1,0 +1,83 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "infra-sentinel"
+version = "0.1.0"
+description = "Infrastructure security monitoring and AI-powered incident analysis platform"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    # Web framework
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.34.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    # Database
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "psycopg2-binary>=2.9.10",
+    "alembic>=1.14.0",
+    # Cache & Vector DB
+    "redis>=5.2.0",
+    "chromadb>=0.6.0",
+    # System metrics
+    "psutil>=6.1.0",
+    # AI / ML
+    "gigachat>=0.1.0",
+    "scikit-learn>=1.6.0",
+    # HTTP client
+    "httpx>=0.28.0",
+    # Prometheus
+    "prometheus-fastapi-instrumentator>=7.0.0",
+    # Logging
+    "python-json-logger>=3.2.0",
+    # Misc
+    "python-dotenv>=1.0.0",
+    "aiofiles>=24.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.8.0",
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "httpx>=0.28.0",
+    "aiosqlite>=0.20.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["infra_sentinel"]
+
+# ─── Ruff ───
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "B", "A", "C4", "SIM", "UP"]
+# E501: line length is enforced by the formatter, not the linter.
+# B008: `Depends(...)` in argument defaults is the documented FastAPI DI idiom.
+ignore = ["E501", "B008"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+# ─── Pytest ───
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+
+# ─── MyPy (optional, future) ───
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_configs = true

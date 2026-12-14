@@ -1,0 +1,46 @@
+# Конфигурация Prometheus.
+#
+# Prometheus работает по принципу «опрашивание»: он сам приходит на указанный
+# адрес и забирает текст с метриками. Приложение ничего никуда не отправляет.
+#
+# Каждый элемент scrape_configs — это job: источник метрик со своим именем,
+# адресом и периодичностью. Имя job попадает в метку `job` в результатах,
+# по нему метрики удобно фильтровать в Grafana.
+
+global:
+  # Как часто опрашивать все источники, если для конкретного не задано иное.
+  scrape_interval: 15s
+  # Как часто Prometheus пересчитывает производные выражения.
+  evaluation_interval: 15s
+
+scrape_configs:
+  # HTTP-метрики самого API: время ответа, количество запросов, ошибки.
+  # Их добавляет prometheus-fastapi-instrumentator автоматически.
+  - job_name: 'infra-sentinel-api'
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+    static_configs:
+      # Имя api — это имя сервиса из docker-compose. Внутри сети Docker
+      # обращение идёт по нему, а не по IP-адресу.
+      - targets: ['api:8000']
+
+  # Системные показатели от коллектора: cpu_percent, memory_percent и остальные.
+  # Определяются в infra_sentinel/collector/metrics_export.py.
+  - job_name: 'infra-sentinel-collector'
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+    static_configs:
+      - targets: ['collector:9109']
+
+  # Метрики хостовой машины через node-exporter.
+  #
+  # ВНИМАНИЕ: сервис node-exporter не поднят в docker-compose. Пока его нет,
+  # этот job будет в состоянии down в интерфейсе Prometheus
+  # (http://localhost:9090/targets). Чтобы убрать ошибку, либо поднимите
+  # контейнер node-exporter, либо закомментируйте этот блок.
+  - job_name: 'node-exporter'
+    scrape_interval: 10s
+    static_configs:
+      # host.docker.internal — специальное имя, ведущее на хостовую машину
+      # изнутри контейнера. На Linux требует дополнительной настройки.
+      - targets: ['host.docker.internal:9100']

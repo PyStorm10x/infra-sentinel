@@ -1,0 +1,302 @@
+services:
+  # ─── База данных (PostgreSQL + TimescaleDB) ───
+  db:
+    image: timescale/timescaledb:latest-pg16
+    container_name: infra-sentinel-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:-sentinel}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-sentinel_pass}
+      POSTGRES_DB: ${DATABASE_NAME:-sentinel}
+    ports:
+      - "5432:5432"
+    volumes:
+      - tsdb_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/00-init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:-sentinel} -d ${DATABASE_NAME:-sentinel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-net
+
+  # ─── Redis ───
+  redis:
+    image: redis:7-alpine
+    container_name: infra-sentinel-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-net
+
+  # ─── ChromaDB (векторное хранилище) ───
+  chromadb:
+    image: chromadb/chroma:0.6.0
+    container_name: infra-sentinel-chromadb
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/heartbeat"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - sentinel-net
+
+  # ─── Сервис API (FastAPI) ───
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    container_name: infra-sentinel-api
+    restart: unless-stopped
+    # Наружу API не смотрим: доступ через nginx. Если нужен прямой
+    # доступ для отладки — раскомментируй строку ниже.
+    # ports:
+    #   - "8000:8000"
+    env_file:
+      - ../.env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DATABASE_USER:-sentinel}:${DATABASE_PASSWORD:-sentinel_pass}@db:5432/${DATABASE_NAME:-sentinel}
+      - REDIS_URL=redis://redis:6379/0
+      - CHROMA_HOST=chromadb
+      - CHROMA_PORT=8000
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health',timeout=4).status==200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - sentinel-net
+
+  # ─── Сервис Collector ───
+  collector:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.collector
+    container_name: infra-sentinel-collector
+    restart: unless-stopped
+    ports:
+      - "9109:9109"
+    env_file:
+      - ../.env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DATABASE_USER:-sentinel}:${DATABASE_PASSWORD:-sentinel_pass}@db:5432/${DATABASE_NAME:-sentinel}
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - /var/log:/var/log:ro
+    networks:
+      - sentinel-net
+
+  # ─── Сервис Analyzer ───
+  analyzer:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.analyzer
+    container_name: infra-sentinel-analyzer
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DATABASE_USER:-sentinel}:${DATABASE_PASSWORD:-sentinel_pass}@db:5432/${DATABASE_NAME:-sentinel}
+      - REDIS_URL=redis://redis:6379/0
+      - CHROMA_HOST=chromadb
+      - CHROMA_PORT=8000
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    networks:
+      - sentinel-net
+
+  # ─── Prometheus ───
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: infra-sentinel-prometheus
+    restart: unless-stopped
+    # Внутри сети: Grafana обращается к нему по имени, наружу не нужен.
+    # Для ручной отладки раскомментируй порты.
+    # ports:
+    #   - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.console.libraries=/etc/prometheus/console_libraries"
+      - "--web.console.templates=/etc/prometheus/consoles"
+      - "--storage.tsdb.retention.time=24h"
+      - "--web.enable-lifecycle"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - sentinel-net
+
+  # ─── Loki ───
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: infra-sentinel-loki
+    restart: unless-stopped
+    # ports:
+    #   - "3100:3100"
+    volumes:
+      - ./loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3100/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - sentinel-net
+
+  # ─── Promtail (доставляет логи контейнеров в Loki) ───
+  promtail:
+    image: grafana/promtail:3.0.0
+    container_name: infra-sentinel-promtail
+    restart: unless-stopped
+    volumes:
+      - ./promtail/promtail-config.yaml:/etc/promtail/config.yaml:ro
+      - promtail_positions:/positions
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command: -config.file=/etc/promtail/config.yaml
+    depends_on:
+      - loki
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9080 &&
+          printf 'GET /ready HTTP/1.0\r\n\r\n' >&3 &&
+          grep -q 200 <&3
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - sentinel-net
+
+  # ─── Grafana ───
+  # Порт наружу убран: доступ через nginx по /grafana/.
+  # Сменить admin/admin перед выкладкой в продакшн!
+  grafana:
+    image: grafana/grafana:latest
+    container_name: infra-sentinel-grafana
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      # Корректные ссылки и редиректы за обратным прокси.
+      - GF_SERVER_ROOT_URL=%(protocol)s://%(domain)s/grafana/
+      - GF_SERVER_SERVE_FROM_SUB_PATH=true
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+      - loki
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - sentinel-net
+
+  # ─── pgAdmin (необязательно, для просмотра базы через браузер) ───
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: infra-sentinel-pgadmin
+    restart: unless-stopped
+    ports:
+      - "5050:80"
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=admin@sentinel.example.com
+      - PGADMIN_DEFAULT_PASSWORD=admin
+      - PGADMIN_ALLOW_SPECIAL_EMAIL_DOMAINS=sentinel.local
+    depends_on:
+      - db
+    networks:
+      - sentinel-net
+
+  # ─── Фронтенд-приложение (React, статика в nginx) ───
+  # Порт наружу убран: его отдаёт reverse-proxy nginx.
+  frontend:
+    build: ../frontend
+    container_name: infra-sentinel-frontend
+    restart: unless-stopped
+    depends_on:
+      - api
+    networks:
+      - sentinel-net
+
+  # ─── Nginx Reverse Proxy ───
+  # Единственная точка входа: статика фронтенда, проксирование на API,
+  # Swagger UI (/docs) и Grafana (/grafana/).
+  nginx:
+    image: nginx:alpine
+    container_name: infra-sentinel-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      # Для production раскомментировать и подключить сертификаты:
+      # - ./nginx/certs:/etc/nginx/certs:ro
+    networks:
+      - sentinel-net
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  tsdb_data:
+  redis_data:
+  chroma_data:
+  prometheus_data:
+  loki_data:
+  grafana_data:
+  promtail_positions:
+
+networks:
+  sentinel-net:
+    driver: bridge

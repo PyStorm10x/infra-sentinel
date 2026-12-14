@@ -1,0 +1,657 @@
+"""Агент разбора инцидентов: GigaChat для анализа и ChromaDB для поиска контекста.
+
+Что происходит при разборе одного события (по шагам):
+
+1. Текст события превращается в **эмбеддинг** — список чисел, описывающий смысл
+   фразы. Близкие по смыслу тексты имеют близкие эмбеддинги.
+2. По эмбеддингу события в ChromaDB ищутся ближайшие описания техник
+   MITRE ATT&CK. Это и есть **RAG** (Retrieval-Augmented Generation,
+    «генерация с дополнением поиском»): вместо того чтобы надеяться, что модель
+    помнит таксономию атак, ей подкладывают релевантные выдержки в промпт.
+3. Событие вместе с найденным контекстом отправляется в GigaChat с просьбой
+    вернуть строго определённый JSON.
+4. Ответ проверяется схемой Pydantic. Если модель вернула мусор — срабатывает
+    запасное правило FALLBACK_INCIDENT.
+5. На основе разбора создаётся запись инцидента; при высокой критичности
+    отправляется уведомление в Telegram.
+
+Почему RAG, а не «модель сама разберётся»: без подложки контекста модель
+называет техники атак по памяти и часто ошибается в номерах. Поиск по своей
+базе даёт проверяемый результат — видно, какие именно выдержки попали в промпт.
+
+Техники MITRE ATT&CK в списке ниже намеренно оставлены на английском: это
+цитаты из официальной таксономии, они идут в эмбеддинги, а качество векторного
+поиска на русском было бы ниже.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from infra_sentinel.api.schemas import LLMAnalysisResult
+from infra_sentinel.collector import metrics_export as exp
+from infra_sentinel.core.config import Settings
+from infra_sentinel.core.database import get_session_factory
+from infra_sentinel.core.models import Anomaly, Incident, SecurityEvent
+
+logger = logging.getLogger("infra-sentinel.analyzer.llm")
+
+# Отдельный логгер для потока аудита инцидентов. Записи выводятся как JSON
+# в отдельный логгер, чтобы Promtail мог их забрать, а Grafana — показать
+# таблицу инцидентов без подключения к базе данных.
+incident_logger = logging.getLogger("infra-sentinel.incidents")
+
+# Запасной разбор на случай недоступности нейросети. Применяется, когда
+# GigaChat не отвечает или вернул ответ, не проходящий проверку схемы.
+# Значение llm_fallback в инциденте выставляется именно по incident_type
+# == "unclassified" — см. _create_incident().
+FALLBACK_INCIDENT = {
+    "incident_type": "unclassified",
+    "severity": "MEDIUM",
+    "mitre_technique_id": "unknown",
+    "recommended_action": "Investigate the event manually. Review logs and check for related activities.",
+    "explanation": "LLM service unavailable. Event saved for manual review.",
+}
+
+# Техники MITRE ATT&CK для наполнения векторной базы.
+#
+# Что такое MITRE ATT&CK: это публичный справочник приёмов, которые применяют
+# злоумышленники. Каждая техника имеет идентификатор вида T1110 и относится
+# к тактике — цели, которой атакующий достигает (первичный доступ,
+# повышение привилегий, сокрытие следов и так далее).
+#
+# Описания на английском намеренно: они превращаются в эмбеддинги, и перевод
+# сузил бы зону поиска по русскоязычным запросам без выигрыша в качестве.
+MITRE_TECHNIQUES = [
+    {
+        "technique_id": "T1110",
+        "technique_name": "Brute Force",
+        "tactic": "Credential Access",
+        "description": "Adversaries may use brute force techniques to gain access to accounts when passwords are unknown or when password hashes are obtained. Without knowledge of the password for an account or hash, adversaries must employ brute force techniques such as guessing or generating likely combinations to gain access to accounts.",
+    },
+    {
+        "technique_id": "T1078",
+        "technique_name": "Valid Accounts",
+        "tactic": "Initial Access",
+        "description": "Adversaries may obtain and abuse credentials of existing accounts as a means of gaining Initial Access, Persistence, Privilege Escalation, or Defense Evasion.",
+    },
+    {
+        "technique_id": "T1021",
+        "technique_name": "Remote Services",
+        "tactic": "Lateral Movement",
+        "description": "Adversaries may use Valid Accounts to interact with remote services, such as SSH, SMB, WinRM, and other remote services.",
+    },
+    {
+        "technique_id": "T1548",
+        "technique_name": "Abuse Elevation Control Mechanism",
+        "tactic": "Privilege Escalation",
+        "description": "Adversaries may abuse existing elevation control mechanisms to circumvent some restrictions placed on them by the operating system or application.",
+    },
+    {
+        "technique_id": "T1070",
+        "technique_name": "Indicator Removal",
+        "tactic": "Defense Evasion",
+        "description": "Adversaries may delete or modify logs to prevent detection of their malicious activities.",
+    },
+    {
+        "technique_id": "T1003",
+        "technique_name": "OS Credential Dumping",
+        "tactic": "Credential Access",
+        "description": "Adversaries may attempt to dump credentials from memory or storage to obtain sensitive account information.",
+    },
+    {
+        "technique_id": "T1053",
+        "technique_name": "Scheduled Task/Job",
+        "tactic": "Persistence",
+        "description": "Adversaries may schedule tasks to run on a recurring basis to maintain Persistence.",
+    },
+    {
+        "technique_id": "T1036",
+        "technique_name": "Masquerading",
+        "tactic": "Defense Evasion",
+        "description": "Adversaries may attempt to disguise names or locations to evade defences.",
+    },
+    {
+        "technique_id": "T1562",
+        "technique_name": "Impair Defenses",
+        "tactic": "Defense Evasion",
+        "description": "Adversaries may disable security tools in order to avoid detection of their malware or tools.",
+    },
+    {
+        "technique_id": "T1499",
+        "technique_name": "Endpoint Denial of Service",
+        "tactic": "Impact",
+        "description": "Adversaries may overload or otherwise slow down defenses on systems, resulting in a Denial of Service condition.",
+    },
+]
+
+
+class LLMIncidentAgent:
+    """Разбирает события безопасности и аномалии через GigaChat с поиском в RAG."""
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._running = False
+        self._session_factory = get_session_factory()
+        # Клиент ChromaDB создаётся лениво — при первом обращении. Импорт
+        # библиотеки тоже отложен: она тяжёлая, а без ключа GigaChat RAG
+        # всё равно не заработает.
+        self._chroma_client = None
+        self._rag_initialized = False
+
+    # ─── RAG / ChromaDB ───
+
+    async def _get_chroma_client(self):
+        """Получить или создать HTTP-клиент ChromaDB."""
+        if self._chroma_client is None:
+            import chromadb
+
+            self._chroma_client = chromadb.HttpClient(
+                host=self.settings.chroma.host,
+                port=self.settings.chroma.port,
+            )
+        return self._chroma_client
+
+    async def _get_gigachat_embeddings(self, texts: list[str]) -> list[list[float]]:
+        """Получить эмбеддинги списка текстов через API GigaChat.
+
+        Эмбеддинг — это список чисел (вектор), по которому вычисляется
+        близость смыслов. Размерность 1024 задаётся моделью GigaChat.
+
+        При любой ошибке возвращаются нулевые векторы: RAG не найдёт ничего
+        релевантного, но разбор инцидента всё равно произойдёт по запасному
+        правилу. Прерывать весь поток анализа из-за недоступности эмбеддингов
+        неправильно.
+        """
+        try:
+            from gigachat import GigaChat
+
+            chat = GigaChat(
+                credentials=self.settings.gigachat.auth_key,
+                scope=self.settings.gigachat.scope,
+                verify_ssl_certs=self.settings.gigachat.verify_ssl,
+            )
+
+            embeddings = []
+            for text in texts:
+                result = chat.embeddings(text=text)
+                # Структура ответа может отличаться в разных версиях библиотеки,
+                # поэтому проверяются оба варианта: объект с атрибутом data
+                # и обычный словарь.
+                if hasattr(result, "data") and result.data:
+                    embeddings.append(result.data[0].embedding)
+                elif isinstance(result, dict) and "data" in result:
+                    embeddings.append(result["data"][0]["embedding"])
+                else:
+                    # Запасной вариант: нулевой вектор. Такой запрос в ChromaDB
+                    # вернёт произвольные результаты, но не уронит разбор.
+                    embeddings.append([0.0] * 1024)
+            return embeddings
+
+        except Exception:
+            logger.exception("GigaChat embeddings failed, using zero vectors")
+            return [[0.0] * 1024 for _ in texts]
+
+    async def initialize_rag(self) -> None:
+        """Наполнить ChromaDB техниками MITRE ATT&CK.
+
+        Метод идемпотентный: повторный вызов ничего не добавляет, если база
+        уже заполнена. Это важно, потому что вызывается он из поиска перед
+        каждым разбором — проверять «пусто ли» вручную было бы ошибкоопасно.
+        """
+        if self._rag_initialized:
+            return
+
+        try:
+            client = await self._get_chroma_client()
+            # get_or_create_collection вместо create: второй метод упал бы
+            # при повторном вызове с «collection already exists».
+            collection = client.get_or_create_collection("mitre_techniques")
+
+            # Если записи уже есть — наполнение не требуется.
+            existing = collection.count()
+            if existing > 0:
+                logger.info("ChromaDB already seeded with %d techniques", existing)
+                self._rag_initialized = True
+                return
+
+            # ChromaDB принимает данные тремя параллельными списками:
+            # идентификаторы, тексты и метаданные. Порядок элементов общий.
+            ids = [t["technique_id"] for t in MITRE_TECHNIQUES]
+            documents = [t["description"] for t in MITRE_TECHNIQUES]
+            metadatas = [
+                {
+                    "name": t["technique_name"],
+                    "tactic": t["tactic"],
+                    "technique_id": t["technique_id"],
+                }
+                for t in MITRE_TECHNIQUES
+            ]
+
+            # Векторы считаем через GigaChat, а не через локальную модель:
+            # иначе пришлось бы держать ещё одну модель в контейнере.
+            embeddings = await self._get_gigachat_embeddings(documents)
+
+            collection.add(
+                ids=ids,
+                documents=documents,
+                metadatas=metadatas,
+                embeddings=embeddings,
+            )
+
+            self._rag_initialized = True
+            logger.info(
+                "RAG initialized: %d MITRE techniques seeded into ChromaDB",
+                len(MITRE_TECHNIQUES),
+            )
+
+        except Exception:
+            # Сбой RAG не блокирует работу: поиск просто вернёт пустой список,
+            # и модель разберёт событие без справочного контекста.
+            logger.exception("RAG initialization failed")
+
+    async def _search_mitre_rag(
+        self, session: AsyncSession, query_text: str, top_k: int = 3
+    ) -> list[dict]:
+        """Найти в ChromaDB техники MITRE ATT&CK, близкие по смыслу к запросу.
+
+        top_k — сколько ближайших совпадений вернуть. Три подобрано как компромисс:
+        лишние выдержки в промпте размывают ответ модели, а слишком мало лишает
+        её вариантов для нетипичных событий.
+        """
+        try:
+            # Убеждаемся, что база наполнена: поиск по пустой коллекции
+            # вернул бы пустоту при первом запуске.
+            await self.initialize_rag()
+
+            client = await self._get_chroma_client()
+            collection = client.get_or_create_collection("mitre_techniques")
+
+            # Запрос тоже превращается в эмбеддинг — сравнивать нужно вектор
+            # с вектором, а не текст с текстом.
+            query_embeddings = await self._get_gigachat_embeddings([query_text])
+
+            results = collection.query(
+                query_embeddings=query_embeddings,
+                n_results=top_k,
+            )
+
+            # ChromaDB возвращает результаты группами по запросу: поэтому
+            # каждый список берётся с индексом [0].
+            techniques = []
+            ids = results.get("ids", [[]])[0]
+            documents = results.get("documents", [[]])[0]
+            metadatas = results.get("metadatas", [[]])[0]
+            distances = results.get("distances", [[]])[0]
+
+            for i, technique_id in enumerate(ids):
+                techniques.append(
+                    {
+                        "id": technique_id,
+                        "name": metadatas[i].get("name", "") if i < len(metadatas) else "",
+                        "tactic": metadatas[i].get("tactic", "") if i < len(metadatas) else "",
+                        "description": documents[i] if i < len(documents) else "",
+                        # distance — расстояние между векторами: чем меньше,
+                        # тем ближе совпадение по смыслу.
+                        "distance": distances[i] if i < len(distances) else 0.0,
+                    }
+                )
+            return techniques
+
+        except Exception:
+            logger.exception("RAG search failed, using fallback")
+            return []
+
+    # ─── Разбор нейросетью ───
+
+    async def _analyze_with_llm(self, event_text: str, mitre_context: list[dict]) -> dict:
+        """Отправить событие в GigaChat и проверить ответ по схеме Pydantic.
+
+        Промпт на английском намеренно: модель лучше следует формату ответа
+        на языке, на котором обучалась активнее, а поля JSON-структуры и так
+        заданы английскими именами. Перевод соответствовал бы внешнему виду
+        кода, но снижал бы качество классификации.
+        """
+        try:
+            from gigachat import GigaChat
+
+            chat = GigaChat(
+                credentials=self.settings.gigachat.auth_key,
+                scope=self.settings.gigachat.scope,
+                verify_ssl_certs=self.settings.gigachat.verify_ssl,
+            )
+
+            # Контекст из RAG укладывается в текст по одной строке на технику.
+            # Описание обрезается до 200 символов: полные описания ATT&CK
+            # длинные, а раздувать промпт незачем — модели нужен смысл,
+            # а не весь текст статьи.
+            mitre_context_text = (
+                "\n".join(
+                    f"- {t['id']} ({t.get('tactic', 'unknown')}): {t['name']} — {t['description'][:200]}..."
+                    for t in mitre_context
+                )
+                or "No relevant MITRE techniques found."
+            )
+
+            # Двойные фигурные скобки {{ }} в f-строке нужны, чтобы вывести
+            # литеральные скобки JSON, а не подстановить значение переменной.
+            prompt = f"""You are a cybersecurity incident analyst. Analyze the following security event and provide a structured assessment.
+
+Event: {event_text}
+
+Relevant MITRE ATT&CK techniques for context:
+{mitre_context_text}
+
+Return your analysis as a STRICT JSON object with these exact fields:
+{{
+  "incident_type": "type of incident (e.g., brute_force, unauthorized_access, privilege_escalation)",
+  "severity": "LOW|MEDIUM|HIGH|CRITICAL",
+  "mitre_technique_id": "MITRE technique ID (e.g., T1110) or 'unknown'",
+  "recommended_action": "specific recommended action",
+  "explanation": "brief explanation of the analysis"
+}}
+
+Rules:
+- Return ONLY valid JSON, no markdown, no extra text
+- severity must be one of: LOW, MEDIUM, HIGH, CRITICAL
+- mitre_technique_id must be a valid MITRE ID or 'unknown'
+"""
+
+            response = chat(
+                messages=[{"role": "user", "content": prompt}],
+            )
+
+            # Разбор ответа: библиотека может вернуть объект с полем choices
+            # (формат, совместимый с OpenAI) или обычный словарь.
+            content = ""
+            if hasattr(response, "choices") and response.choices:
+                content = response.choices[0].message.content or ""
+            elif isinstance(response, dict):
+                content = response.get("content", "") or ""
+
+            # Модель иногда всё же оборачивает JSON в блоки кода, несмотря
+            # на запрет в промпте. Такие обёртки снимаются до разбора.
+            if "```json" in content:
+                content = content.split("```json")[1].split("```")[0].strip()
+            elif "```" in content:
+                content = content.split("```")[1].split("```")[0].strip()
+
+            content = content.strip()
+
+            # Проверка схемы. Если модель вернула не тот уровень критичности
+            # или пропустила поле, здесь возникнет исключение валидации —
+            # и разбор уйдёт на запасное правило.
+            analysis = LLMAnalysisResult.model_validate_json(content)
+
+            logger.info(
+                "LLM analysis successful: %s (%s), MITRE=%s",
+                analysis.incident_type,
+                analysis.severity,
+                analysis.mitre_technique_id,
+            )
+            return analysis.model_dump()
+
+        except Exception:
+            # Любая ошибка — сети, ключа, формата ответа — приводит к запасному
+            # разбору. Инцидент при этом не теряется: он сохраняется, но с
+            # признаком llm_fallback=True.
+            logger.exception("LLM analysis failed, using fallback")
+            return dict(FALLBACK_INCIDENT)
+
+    # ─── Создание инцидента ───
+
+    async def _create_incident(
+        self,
+        session: AsyncSession,
+        analysis: dict,
+        source_event=None,
+        source_anomaly=None,
+    ) -> Incident:
+        """Сохранить результат разбора как запись инцидента.
+
+        Источник передаётся только один: либо событие из лога, либо аномалия
+        в метриках. В заголовок выносится уровень критичности и тип — этого
+        достаточно, чтобы отличить инциденты в списке.
+        """
+        incident = Incident(
+            title=f"[{analysis.get('severity', 'MEDIUM')}] {analysis.get('incident_type', 'unknown')}",
+            description=analysis.get("explanation", ""),
+            incident_type=analysis.get("incident_type"),
+            severity=analysis.get("severity", "MEDIUM"),
+            mitre_technique_id=analysis.get("mitre_technique_id"),
+            recommended_action=analysis.get("recommended_action"),
+            explanation=analysis.get("explanation"),
+            status="OPEN",
+            raw_event_id=source_event.id if source_event else None,
+            anomaly_id=source_anomaly.id if source_anomaly else None,
+            # Признак запасного разбора выставляется по значению incident_type:
+            # "unclassified" встречается только в FALLBACK_INCIDENT.
+            llm_fallback=(
+                analysis.get("incident_type") == "unclassified"
+                if isinstance(analysis, dict)
+                else False
+            ),
+        )
+        session.add(incident)
+        await session.commit()
+        await session.refresh(incident)
+        exp.INCIDENTS_TOTAL.labels(severity=incident.severity).inc()
+        logger.info(
+            "Incident created: id=%d, type=%s, severity=%s",
+            incident.id,
+            incident.incident_type,
+            incident.severity,
+        )
+        self._emit_incident_log(incident)
+        return incident
+
+    @staticmethod
+    def _emit_incident_log(incident: Incident) -> None:
+        """Вывести инцидент одной JSON-строкой для дашборда на Loki.
+
+        Grafana не умеет читать TimescaleDB напрямую, поэтому поток аудита
+        заодно служит источником для таблицы инцидентов на дашборде.
+        Отдельный логгер выбран, чтобы строки оставались разборными отдельно
+        от человекочитаемых логов приложения.
+
+        Формат строки: префикс лога + JSON. Promtail сначала вырезает JSON
+        регулярным выражением, потом разбирает его — см.
+        deploy/promtail/promtail-config.yaml.
+        """
+        incident_logger.info(
+            json.dumps(
+                {
+                    "id": incident.id,
+                    "timestamp": incident.timestamp.isoformat() if incident.timestamp else None,
+                    "severity": incident.severity,
+                    "incident_type": incident.incident_type,
+                    "status": incident.status,
+                    "mitre_technique_id": incident.mitre_technique_id,
+                    "title": incident.title,
+                    "recommended_action": incident.recommended_action,
+                    "llm_fallback": incident.llm_fallback,
+                },
+                # ensure_ascii=False сохраняет кириллицу в тексте читаемой,
+                # а не превращает её в \uXXXX-последовательности.
+                ensure_ascii=False,
+            )
+        )
+
+    # ─── Уведомления Telegram ───
+
+    async def _send_telegram_alert(self, incident: Incident) -> None:
+        """Отправить уведомление в Telegram для инцидентов уровня HIGH и выше.
+
+        Если Telegram не настроен (нет токена или chat_id), метод молча
+        выходит: отсутствие уведомлений не должно мешать созданию инцидента.
+        """
+        if not self.settings.telegram.is_configured:
+            return
+
+        try:
+            text = (
+                f"🚨 *Infra-Sentinel Alert*\n\n"
+                f"ID: #{incident.id}\n"
+                f"Severity: *{incident.severity}*\n"
+                f"Type: {incident.incident_type or 'unknown'}\n"
+                f"MITRE: {incident.mitre_technique_id or 'N/A'}\n\n"
+                f"{incident.description or 'No description'}\n\n"
+                f"Action: {incident.recommended_action or 'Investigate manually'}"
+            )
+
+            async with httpx.AsyncClient() as client:
+                await client.post(
+                    f"{self.settings.telegram.api_url}{self.settings.telegram.bot_token}/sendMessage",
+                    json={
+                        "chat_id": self.settings.telegram.chat_id,
+                        "text": text,
+                        # Markdown разрешает выделение звёздочками, которое
+                        # используется выше в тексте.
+                        "parse_mode": "Markdown",
+                    },
+                    timeout=10.0,
+                )
+            logger.info("Telegram alert sent for incident #%d", incident.id)
+        except Exception:
+            # Ошибка отправки не должна прерывать обработку очереди:
+            # остальные инциденты должны получить свои уведомления.
+            logger.exception("Failed to send Telegram alert")
+
+    # ─── Обработка ───
+
+    async def process_security_event(self, event: SecurityEvent) -> None:
+        """Провести событие безопасности через весь конвейер разбора.
+
+        Запрос к RAG строится из типа события и исходной строки лога — вместе
+        они дают достаточно смысла для поиска похожих техник.
+        """
+        async with self._session_factory() as session:
+            # Ищем релевантные техники MITRE ATT&CK.
+            mitre_context = await self._search_mitre_rag(
+                session,
+                f"{event.event_type} {event.raw_log}",
+                top_k=3,
+            )
+
+            # Разбираем нейросетью с найденным контекстом.
+            analysis = await self._analyze_with_llm(event.raw_log, mitre_context)
+
+            # Создаём инцидент со ссылкой на исходное событие.
+            incident = await self._create_incident(session, analysis, source_event=event)
+
+            # Уведомление отправляется только при высокой критичности:
+            # иначе Telegram заполнился бы рутинными записями.
+            if incident.severity in ("HIGH", "CRITICAL"):
+                await self._send_telegram_alert(incident)
+
+    async def process_anomaly(self, anomaly: Anomaly) -> None:
+        """Провести аномалию в метриках через весь конвейер разбора.
+
+        Запрос к RAG собирается из имени метрики, значения и оценки аномальности.
+        """
+        async with self._session_factory() as session:
+            # Ищем релевантные техники.
+            mitre_context = await self._search_mitre_rag(
+                session,
+                f"anomaly metric={anomaly.metric_name} value={anomaly.value} score={anomaly.score}",
+                top_k=3,
+            )
+
+            # Если у аномалии нет описания, формируется текстовое по шаблону.
+            analysis = await self._analyze_with_llm(
+                anomaly.description or f"Anomaly in {anomaly.metric_name}: {anomaly.value}",
+                mitre_context,
+            )
+
+            # Создаём инцидент со ссылкой на исходную аномалию.
+            incident = await self._create_incident(session, analysis, source_anomaly=anomaly)
+
+            # Уведомление только при высокой критичности.
+            if incident.severity in ("HIGH", "CRITICAL"):
+                await self._send_telegram_alert(incident)
+
+    # ─── Основной цикл ───
+
+    async def run(self) -> None:
+        """Основной цикл агента: обрабатывать новые необработанные записи.
+
+        «Обработанность» определяется косвенно: событие считается разобранным,
+        если по нему уже есть инцидент. Отдельного флага не нужно.
+        """
+        self._running = True
+        logger.info("LLMIncidentAgent started")
+
+        while self._running:
+            try:
+                async with self._session_factory() as session:
+                    # Берём только записи за последний час. Старее — уже
+                    # рассмотрены или устарели для актуального разбора.
+                    cutoff = datetime.now(UTC) - timedelta(hours=1)
+
+                    # Ищем новые события, по которым ещё нет инцидента.
+                    #
+                    # ВАЖНО: используется антиджойн через подзапрос. Если
+                    # обратиться к Incident.raw_event_id прямо в WHERE, не
+                    # выбрав саму таблицу Incident, SQLAlchemy добавит её в
+                    # FROM и получится декартово произведение — запрос вернёт
+                    # дубликаты строк и будет работать медленно.
+                    processed_event_ids = (
+                        select(Incident.raw_event_id)
+                        .where(Incident.raw_event_id.is_not(None))
+                        .scalar_subquery()
+                    )
+                    result = await session.execute(
+                        select(SecurityEvent)
+                        .where(
+                            SecurityEvent.timestamp > cutoff,
+                            SecurityEvent.id.not_in(processed_event_ids),
+                        )
+                        .order_by(SecurityEvent.timestamp)
+                        .limit(10)
+                    )
+                    events = result.scalars().all()
+
+                    # Не более 10 событий за проход: разбор одного события
+                    # означает несколько обращений к GigaChat, и без ограничения
+                    # один цикл мог бы занять минуты.
+                    for event in events:
+                        await self.process_security_event(event)
+
+                    # То же для аномалий, лимит меньше — их меньше по определению.
+                    processed_anomaly_ids = (
+                        select(Incident.anomaly_id)
+                        .where(Incident.anomaly_id.is_not(None))
+                        .scalar_subquery()
+                    )
+                    result = await session.execute(
+                        select(Anomaly)
+                        .where(
+                            Anomaly.timestamp > cutoff,
+                            Anomaly.id.not_in(processed_anomaly_ids),
+                        )
+                        .order_by(Anomaly.timestamp)
+                        .limit(5)
+                    )
+                    anomalies = result.scalars().all()
+
+                    for anomaly in anomalies:
+                        await self.process_anomaly(anomaly)
+
+            except Exception:
+                logger.exception("Error in LLM agent cycle")
+
+            # Проверка раз в минуту: реже — инциденты копятся, чаще —
+            # создавалась бы нагрузка на GigaChat без новых данных.
+            await asyncio.sleep(60)
+
+    def stop(self) -> None:
+        """Остановить агента. Цикл завершится на следующей итерации."""
+        self._running = False
+        logger.info("LLMIncidentAgent stopping...")

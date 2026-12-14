@@ -1,0 +1,69 @@
+# Конфигурация Loki — хранилища логов.
+#
+# Loki устроен иначе, чем Prometheus: сюда логи ПРИНОСЯТ (через Promtail),
+# а не забирают. Индексируются только метки, само содержимое хранится
+# в сжатом виде — поэтому Loki лёгкий, но не умеет полнотекстовый поиск.
+
+server:
+  http_listen_port: 3100
+  # 0 означает «выбрать свободный порт автоматически». gRPC нужен
+  # только для кластерного режима, здесь не используется.
+
+# Одиночное развёртывание без внешней аутентификации: multi-tenancy отключено,
+# поэтому клиентам (Promtail, Grafana) не нужно передавать заголовок
+# X-Scope-OrgID.
+#
+# Важно: в Loki 3.x multi-tenancy включена по умолчанию. Без этой строки
+# Grafana получала бы «401 Unauthorized: no org id» при каждом запросе.
+auth_enabled: false
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    # Хранение на файловой системе вместо S3: подходит для одного узла.
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  # Фактор репликации 1 — данные хранятся в одном экземпляре.
+  # Для отказоустойчивости потребовалось бы несколько узлов Loki.
+  replication_factor: 1
+  ring:
+    kvstore:
+      # inmemory — кольцо узлов хранится в памяти процесса.
+      # В кластере здесь нужен Consul или etcd.
+      store: inmemory
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        # Кэш результатов запросов в памяти: повторные запросы дашборда
+        # не будут перечитывать данные с диска.
+        enabled: true
+        max_size_mb: 100
+
+schema_config:
+  configs:
+    # Дата «от» указывает, какая схема индексов применяется к данным,
+    # записанным с этого момента. Изменение требует отдельной миграции.
+    - from: 2020-10-24
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        # Новый индекс создаётся каждые сутки.
+        period: 24h
+
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /loki/rules
+  ring:
+    kvstore:
+      store: inmemory
+  # Включает API правил. В текущей версии проекта правила не используются,
+  # но интерфейс остаётся доступным на случай расширения.
+  enable_api: true
