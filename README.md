@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
@@ -68,7 +68,7 @@
 | **LLM** | GigaChat API | Анализ инцидентов, генерация эмбеддингов |
 | **ML** | scikit-learn (Isolation Forest) | Детекция аномалий в метриках |
 | **Векторная БД** | ChromaDB 0.6 | RAG-поиск по техникам MITRE ATT&CK |
-| **Фронтенд** | React 18 + Vite + TypeScript + TanStack Query | SPA-дашборд |
+| **Фронтенд** | React 19 + Vite + TypeScript + TanStack Query | SPA-дашборд |
 | **Метрики** | Prometheus + Grafana | Сбор и визуализация |
 | **Логи** | Loki + Promtail | Сбор и анализ логов |
 | **Алертинг** | Telegram Bot API | Уведомления о критичных инцидентах |
@@ -143,7 +143,18 @@ curl -X POST \
 | GET | `/health`, `/api/v1/metrics`, `/api/v1/security/events`, `/api/v1/incidents` | не нужен |
 | POST | `/api/v1/metrics`, `/api/v1/incidents/{id}/acknowledge` | `X-API-Key` |
 
-## Полная документация
+## Документация для разработчиков
+
+[Все разделы и маршруты чтения](docs/INDEX.md) · [Локальный стенд и диагностика](docs/infrastructure.md)
+
+| Задача | Руководство |
+|---|---|
+| Проследить HTTP-запрос от URL до транзакции | [FastAPI, Pydantic и SQLAlchemy](docs/services/api.md) |
+| Понять, откуда берутся измерения и события | [Collector, psutil и Prometheus](docs/services/collector.md) |
+| Разобрать путь от данных до уведомления | [Isolation Forest, RAG и GigaChat](docs/services/analyzer.md) |
+| Настроить локальный интерфейс, изменить таблицу или добавить страницу | [React, TypeScript, Vite и TanStack Query](frontend/README.md) |
+
+### Справочные материалы
 
 1. **[docs/getting-started.md](docs/getting-started.md)** — пошаговый старт с нуля
 2. **[docs/architecture/overview.md](docs/architecture/overview.md)** — как устроена система

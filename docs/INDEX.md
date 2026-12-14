@@ -1,6 +1,12 @@
 # Индекс документации Infra-Sentinel
 
-Центральный навигационный файл. Все ссылки ведут от корня репозитория.
+## Маршруты по документации
+
+- **От запроса до таблицы:** [запуск стенда](infrastructure.md) → [разбор GET и POST в FastAPI](services/api.md) → [фильтры и таблица в React](../frontend/README.md). На каждом шаге используйте один и тот же статус `OPEN` и сравнивайте JSON в Swagger и браузере.
+- **От измерения до инцидента:** [Collector](services/collector.md) → [модель данных](data-model.md) → [Analyzer](services/analyzer.md). Проследите, где появляется `memory.percent`, как число становится признаком модели и почему не каждое измерение попадает в список инцидентов.
+- **Изменение функции целиком:** в конце [руководства по API](services/api.md) разобран новый фильтр `llm_fallback`. На стороне [интерфейса](../frontend/README.md) сравните его с действующим фильтром статуса. Для проверки нужны три случая: все записи, только резервные и только обычные разборы.
+
+Справочники описывают параметры и форматы, руководства объясняют выполнение кода, ADR фиксируют причины выбора технологий.
 
 ---
 
@@ -62,6 +68,9 @@
 | [docs/adr/008-graceful-degradation-llm-rag.md](adr/008-graceful-degradation-llm-rag.md) | Graceful Degradation при сбоях AI |
 | [docs/adr/009-prometheus-metrics-export.md](adr/009-prometheus-metrics-export.md) | Prometheus Metrics Export |
 | [docs/adr/010-sql-only-schema-no-migrations.md](adr/010-sql-only-schema-no-migrations.md) | SQL-only схема без миграций |
+| [ADR-011](adr/011-frontend-spa.md) | Интерфейс как одностраничное приложение |
+| [ADR-012](adr/012-access-model.md) | Публичное чтение и ключ для записи |
+| [ADR-013](adr/013-nginx-grafana-subpath.md) | Grafana за Nginx по пути `/grafana/` |
 
 ---
 
@@ -118,5 +127,8 @@ docs/
     ├── 007-timing-safe-api-key-comparison.md
     ├── 008-graceful-degradation-llm-rag.md
     ├── 009-prometheus-metrics-export.md
-    └── 010-sql-only-schema-no-migrations.md
+    ├── 010-sql-only-schema-no-migrations.md
+    ├── 011-frontend-spa.md
+    ├── 012-access-model.md
+    └── 013-nginx-grafana-subpath.md
 ```

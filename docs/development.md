@@ -49,7 +49,7 @@ infra_sentinel/
 
 ## Тестирование
 
-- Все тесты мокают сессии БД
+- `TestClient` позволяет вызвать API без запуска Uvicorn, но сам по себе не подменяет БД. Для изолированного теста обработчика подменяют зависимость `get_db_session`. [Пример проверки валидации](services/api.md).
 - `pytest -v --tb=short`
 - Модули: `tests/api/`, `tests/collector/`, `tests/analyzer/`
 
@@ -58,7 +58,7 @@ infra_sentinel/
 - База: `python:3.11-slim`
 - System deps: `gcc, libpq-dev`
 - Health check через Python (curl нет)
-- Код монтируется как volume для hot-reload
+- [Сеть, тома и режимы запуска](infrastructure.md)
 
 ## Добавить зависимость
 
@@ -70,7 +70,7 @@ pip install "new-package>=x.y.z"
 ## Часто задаваемые вопросы
 
 **Hot-reload в Docker?**
-Код монтируется как volume — изменения применяются автоматически.
+Сам по себе bind mount делает файлы доступными процессу, но не перезапускает его. Для автоматической перезагрузки используйте локальный `uvicorn --reload` и [Vite](../frontend/README.md). Для проверки собранного образа используйте `docker compose -f deploy/docker-compose.yml up -d --build api`.
 
 **Как обновить схему БД?**
 Ручной через `init-db.sql` с `IF NOT EXISTS`. Миграций нет — ADR-010.

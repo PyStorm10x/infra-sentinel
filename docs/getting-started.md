@@ -1,6 +1,6 @@
-# Руководство для junior-разработчика Infra-Sentinel
+# Infra-Sentinel: первый запуск и устройство проекта
 
-> **Цель этого документа:** помочь новому разработчику быстро войти в проект, понять его структуру, запустить локально и начать вносить вклад.
+Для первого знакомства достаточно открыть `/health`, затем `/docs` и сравнить ответ `GET /api/v1/incidents` с таблицей на странице «Инциденты». Ниже — запуск полного стека. Для работы с отдельными компонентами см. [варианты локального запуска](infrastructure.md), [путь запроса в FastAPI](services/api.md) и [настройку интерфейса](../frontend/README.md).
 
 ---
 
@@ -57,17 +57,11 @@ cp .env.example .env
 
 ### Шаг 3: Заполнение переменных окружения в .env
 
-Обязательные переменные:
-- `ADMIN_API_KEY` — ключ администратора для API мутаций
-- `GIGACHAT_AUTH_KEY` — ключ авторизации в GigaChat API
-- `TELEGRAM_BOT_TOKEN` — токен от @BotFather
-- `TELEGRAM_CHAT_ID` — ваш Chat ID
-
-Доп. переменные можно оставить по умолчанию.
+Задайте собственные пароли и `ADMIN_API_KEY` для операций записи. Для проверки чтения API внешние сервисы не нужны. `GIGACHAT_AUTH_KEY` подключает модель, а `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID` нужны для уведомлений. См. [конфигурацию](configuration.md).
 
 > **Важно по аутентификации:** Не все эндпоинты требуют API ключа. GET-эндпоинты являются публичными и доступны без ключа:
 > - `GET /health` — проверка работоспособности
-> - `GET /api/v1/metrics` — чтение метрик для дашбордов (Prometheus scrape)
+> - `GET /api/v1/metrics` — чтение метрик из базы для интерфейса (для Prometheus используется `/metrics`)
 > - `GET /api/v1/security/events` — чтение событий безопасности
 > - `GET /api/v1/incidents` — список инцидентов
 
@@ -75,39 +69,23 @@ cp .env.example .env
 - `POST /api/v1/metrics` — добавление метрики
 - `POST /api/v1/incidents/{id}/acknowledge` — подтверждение инцидента
 
-### Шаг 3: Запуск через Docker (рекомендуется)
+### Шаг 4: Запуск через Docker
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml ps
 ```
 
-### Шаг 4: Проверка работы
+### Шаг 5: Проверка работы
 
-```bash
-# Health check (без ключа)
-curl http://localhost/health
-# -> {"status": "healthy", "version": "0.1.0", "environment": "development"}
+Откройте в браузере:
 
-# Метрики (без ключа)
-curl http://localhost/api/v1/metrics
+1. [Статус API](http://localhost/health) — ожидается `status: healthy`. Это ещё не проверка базы.
+2. [Последние измерения](http://localhost/api/v1/metrics?limit=3) — массив JSON, на пустой базе `[]`.
+3. [Swagger UI](http://localhost/docs) — выберите `GET /api/v1/incidents`, нажмите **Try it out**, задайте `status=OPEN`, `limit=50` и нажмите **Execute**.
+4. [Инциденты](http://localhost/incidents) — выберите тот же статус. Сравните идентификаторы с ответом API. Для подтверждения тестового инцидента нужен POST с JSON, например `{"acknowledged_by":"admin"}`. См. [пример запроса](../README.md#быстрый-старт).
 
-# События (без ключа)
-curl http://localhost/api/v1/security/events
-
-# Подтверждение инцидента (С КЛЮЧЕМ)
-curl -X POST -H "X-API-Key: $ADMIN_API_KEY" \
-     -d "acknowledged_by=admin" \
-     http://localhost/api/v1/incidents/1/acknowledge
-```
-
-### Шаг 4: Локальный запуск без Docker
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e "[dev]"
-uvicorn infra_sentinel.api.main:app --reload --port 8000
-# Docs: http://localhost:8000/docs
-```
+Для запуска API вне контейнера см. [настройку Python и адреса БД](infrastructure.md).
 
 ---
 
@@ -121,25 +99,10 @@ uvicorn infra_sentinel.api.main:app --reload --port 8000
 
 ### Поток данных
 
-1. **Сбор метрик:** Collector каждые 10s собирает метрики psutil → PostgreSQL
-2. **Парсинг логов:** Collector парсит auth.log → PostgreSQL (security_events)
-3. **ML-детекция:** Analyzer каждые 5min проверяет аномалии → incidents table
-4. **LLM анализ:** При новом инциденте/аномалии → GigaChat + RAG → анализ + incident record
-5. **Алертинг:** При severity HIGH/CRITICAL → Telegram бот
-6. **Визуализация:** Grafana читает Prometheus + Loki → дашборды
-
-### Зависимости между сервисами
-
-- Collector → db (PostgreSQL), redis (Redis)
-- Analyzer → db, redis, chromadb
-- API → db, redis
-
-### Зависимости между сервисами
-
-- Collector → db (PostgreSQL), redis (Redis)
-- Analyzer → db, redis, chromadb
-- API → db, redis
-- Grafana → prometheus, loki
+1. [Collector](services/collector.md) сохраняет измерения `Metric` и распознанные строки журнала `SecurityEvent` в PostgreSQL.
+2. [Analyzer](services/analyzer.md) строит модель по истории метрик. При отклонении появляется `Anomaly`.
+3. Агент обрабатывает `SecurityEvent` или `Anomaly` и создаёт `Incident`. Для HIGH и CRITICAL при настроенном Telegram отправляется уведомление.
+4. [FastAPI](services/api.md) считывает эти данные по запросу интерфейса. Независимо от него Grafana отображает данные Prometheus и Loki.
 
 ---
 
@@ -153,9 +116,8 @@ uvicorn infra_sentinel.api.main:app --reload --port 8000
 
 ### Тестирование
 
-- Все тесты мокают сессии БД
-- `pytest -v --tb=short`
-- Модули: `tests/api/`, `tests/collector/`, `tests/analyzer/`
+- Модули: `tests/api/`, `tests/collector/`, `tests/analyzer/`. Подмена БД зависит от конкретного теста.
+- [Пример проверки входных параметров через TestClient](services/api.md).
 
 ### Типизация
 
@@ -168,10 +130,10 @@ uvicorn infra_sentinel.api.main:app --reload --port 8000
 
 ```bash
 # Установка зависимостей
-pip install -e "[dev]"
+python -m pip install -e ".[dev]"
 
-# Запуск тестов (84 теста)
-pytest
+# Запуск тестов
+python -m pytest -v --tb=short
 
 # Линтинг и форматирование
 ruff check .
@@ -186,7 +148,7 @@ uvicorn infra_sentinel.api.main:app --reload --port 8000
 
 ---
 
-## Типичные задачи для junior-разработчика
+## Типовые изменения проекта
 
 ### Добавить новый эндпоинт
 
@@ -198,15 +160,14 @@ uvicorn infra_sentinel.api.main:app --reload --port 8000
 ### Настроить сбор метрик
 
 1. Добавить метрику в `infra_sentinel/collector/metrics.py`
-2. Обновить экспорт в `infra_sentinel/collector/main.py`
-3. Пересобрать Docker-образ
+2. Для экспорта в Prometheus объявить показатель в `infra_sentinel/collector/metrics_export.py` и обновлять его значение в `metrics.py`.
+3. Проверить [оба канала получения метрик](services/collector.md) после пересборки контейнера.
 
 ---
 
 ## Полезные ссылки
 
-- [Структура проекта](docs/architecture/overview.md)
-- [Модели данных](docs/data-model.md)
-- [API-справочник](docs/api/api-reference.md)
-- [ADR (Architecture Decision Records)](docs/adr/README.md)
-- Grafana → prometheus, loki
+- [Структура проекта](architecture/overview.md)
+- [Модели данных](data-model.md)
+- [API-справочник](api/api-reference.md)
+- [ADR (архитектурные решения)](adr/README.md)

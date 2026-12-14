@@ -1,32 +1,140 @@
-# React + TypeScript + Vite
+# Интерфейс Infra-Sentinel: React, TypeScript и Vite
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Разберём экран «Инциденты»: где задаётся адрес, как выбор статуса меняет запрос и как добавить столбец без изменений на сервере. [Документация проекта](../docs/INDEX.md) · [Серверная часть запроса](../docs/services/api.md) · [Выбор SPA](../docs/adr/011-frontend-spa.md).
 
-Currently, two official plugins are available:
+## 1. Как запустить интерфейс для разработки
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Это SPA — приложение, которое после загрузки HTML и JavaScript меняет содержимое страницы прямо в браузере. Для просмотра собранного интерфейса достаточно [Compose](../docs/infrastructure.md). Для редактирования удобнее Vite: он следит за файлами и обновляет изменённые компоненты без пересборки контейнера.
 
-## React Compiler
+Понадобятся Node.js (например, 22.12+ из ветки 22) и npm. Node запускает инструменты разработки, Python для этого не используется. Из корня репозитория:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```bash
+cd frontend
+node --version
+npm --version
+npm ci
+```
 
-## Expanding the Oxlint configuration
+`package.json` перечисляет библиотеки и команды, `package-lock.json` фиксирует версии. `npm ci` устанавливает их заново, заменяя содержимое `node_modules`. Повторять перед каждым запуском не нужно. Дальше выберите **один** вариант:
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+| Где работает API | Как запустить Vite из `frontend/` |
+|---|---|
+| Uvicorn на порту 8000 | `npm run dev` |
+| Полный Compose, вход через Nginx на порту 80 | В PowerShell: `$env:API_TARGET='http://localhost'; npm run dev` |
+| Тот же Compose в Bash | `API_TARGET=http://localhost npm run dev` |
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+Откройте адрес из терминала, обычно `http://localhost:5173/incidents`. Порт 80 показывает собранную версию, не ваши текущие правки. Если API не запущен, Vite всё равно отдаст интерфейс, но запросы данных завершатся ошибкой.
+
+**Куда идёт запрос.** [vite.config.ts](vite.config.ts) перенаправляет `/api` и `/health` на `API_TARGET`. Браузер обращается к тому же источнику (протокол, хост, порт), с которого получил страницу. Второе соединение открывает Vite. В `API_TARGET` нужен адрес сервера **без** `/api/v1`, иначе префикс может задвоиться. Для постоянной локальной настройки можно задать `API_TARGET=http://localhost` в `frontend/.env.local` и перезапустить Vite. `loadEnv` читает текущий каталог, корневой `.env` проекта автоматически не наследуется при запуске из `frontend/`.
+
+При заданном `ADMIN_API_KEY` прокси разработки сам добавляет заголовок к запросам `/api`. Не открывайте такой сервер для общего доступа. Для чтения ключ не нужен. Не помещайте секреты в `VITE_*`: такие значения доступны клиентскому коду.
+
+## 2. От HTML до компонента
+
+| Файл | Что искать |
+|---|---|
+| [index.html](index.html) | Контейнер `root`, в который React вставляет интерфейс |
+| [src/main.tsx](src/main.tsx) | `createRoot`, общие стили, маршрутизация и кэш запросов |
+| [src/App.tsx](src/App.tsx) | `Route` связывает путь с компонентом. Неизвестный путь возвращает на главную |
+| [src/pages.ts](src/pages.ts) | `PAGES` — подписи и ссылки для меню, не регистрация маршрутов |
+| [MainLayout.tsx](src/components/layout/MainLayout.tsx) | Общая оболочка; `Outlet` — место для выбранной страницы |
+| [IncidentsPage.tsx](src/pages/IncidentsPage.tsx) | Фильтры, загрузка, таблица и подтверждение |
+| [services/api.ts](src/services/api.ts) | Настройка Axios, интерфейсы данных и допустимые строковые значения |
+
+`.ts` — TypeScript, `.tsx` позволяет ещё и JSX: разметку внутри кода. Компонент — функция, которая возвращает описание интерфейса. React вызывает её при изменении состояния и обновляет необходимые части DOM (дерева элементов в браузере). В режиме разработки `StrictMode` может вызывать функцию повторно. Не отправляйте POST прямо в теле компонента.
+
+### Как читать JSX
+
+```tsx
+function IncidentTitle({ title, count }: { title: string; count: number }) {
+  return <h2>{title}: {count}</h2>
 }
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Пример вызова: `<IncidentTitle title="Показано" count={5} />`. `title` и `count` — входные параметры компонента (props). Первые фигурные скобки в объявлении извлекают значения из объекта, после двоеточия описан тип объекта. В разметке `{count}` вставляет результат выражения. `count="5"` передал бы строку, а не число.
+
+В таблице `incidents.map(incident => ...)` превращает массив объектов в массив строк `<tr>`. `key={incident.id}` позволяет React сопоставить строки после фильтрации. Индекс массива для этого ненадёжен: после сортировки под тем же индексом может оказаться другой инцидент.
+
+## 3. Что происходит при выборе OPEN
+
+Откройте [IncidentsPage.tsx](src/pages/IncidentsPage.tsx) и инструменты разработчика браузера (**F12 → Network → Fetch/XHR**). Выберите статус `OPEN`.
+
+1. `<select value={status}>` показывает значение из React. Обработчик `onChange` читает `e.target.value` и вызывает `setStatus`. Пара `[status, setStatus]` возвращается из `useState`. Это локальная память компонента, а не колонка БД.
+2. React снова вызывает компонент. `useQuery` получает ключ `['incidents', severity, status]`. Для `ALL` и `OPEN` это разные записи кэша. Если свежий ответ уже есть, нового сетевого запроса может не быть.
+3. Когда данные нужны, выполняется `queryFn`. В `params` всегда есть `limit: '50'`. Для `ALL` соответствующий параметр не отправляется: это условное значение интерфейса, не статус из базы.
+4. `api.get<Incident[]>('/incidents', { params })` добавляет к пути `baseURL` из Axios. В Network ищите `GET /api/v1/incidents?limit=50&status=OPEN`. `await` ждёт ответ, не блокируя взаимодействие с браузером. `response.data` — JSON, а `response.status` — HTTP-код.
+5. В записи `data: incidents` свойству `data` даётся локальное имя `incidents`. До получения данных оно может быть `undefined`. `incidents?.length ?? 0` означает: взять длину, если массив существует, иначе показать 0. Это число **полученных строк**, не число всех совпадений в БД.
+6. Для начальной загрузки показывается `Spinner`, при ошибке — сообщение, при `[]` — текст об отсутствии совпадений. Ответ `200 []` не равен сетевой ошибке.
+
+`useState` и `useQuery` — хуки, функции React и библиотек для связи компонента с состоянием. Вызывайте их на верхнем уровне компонента, до условных `return`: React рассчитывает на одинаковый порядок вызовов.
+
+### Где меняется частота обновления
+
+| Параметр | Файл | Значение и смысл |
+|---|---|---|
+| `staleTime` | `src/main.tsx` | 30 000 мс — сколько данные считаются свежими. Не запускает таймер загрузки |
+| `retry` | `src/main.tsx` | Одна дополнительная попытка запроса при ошибке |
+| `refetchInterval` | `IncidentsPage.tsx` | 30 000 мс — периодический запрос открытой страницы |
+| `timeout` | `src/services/api.ts` | 10 000 мс — предел ожидания одного запроса Axios |
+
+Для обновления списка раз в минуту меняйте `refetchInterval` на `60_000`, а не `timeout`. Проверяйте на активной вкладке. Для нового серверного фильтра добавьте значение и в `params`, и в `queryKey`, иначе разные выборки будут делить один кэш.
+
+## 4. Почему подтверждение устроено иначе
+
+`useQuery` читает состояние, `useMutation` запускает изменение по действию пользователя. На странице инцидентов `acknowledge(id)` отправляет POST с `acknowledged_by: 'web-ui'`. После успеха `invalidateQueries({ queryKey: ['incidents'] })` помечает устаревшими все выборки с этим началом ключа и обновляет активные. Поэтому подтверждённая строка исчезнет из списка `OPEN`, но останется в общем списке.
+
+**Особенность текущей реализации.** Страницы импортируют [src/services/api.ts](src/services/api.ts). Обработчик ключа из `localStorage` описан в другом экземпляре Axios — [src/api.ts](src/api.ts). Запись из [ApiKeyGate](src/components/ApiKeyGate.tsx) сама по себе не подключает этот обработчик к клиенту страницы. Ввод ключа не гарантирует повторную отправку POST. Прокси Vite может скрыть различие при разработке; в статической сборке он не работает. Проверяйте результат операции по HTTP-статусу и следующему GET, не копируйте секретные заголовки в отчёты.
+
+## 5. Практические изменения
+
+### Добавить колонку «Кто подтвердил» без изменения API
+
+В `src/services/api.ts` у `Incident` уже есть `acknowledged_by: string | null`. В Network → Response проверьте, что сервер действительно возвращает поле. Тип `Incident` помогает редактору, но не проверяет входящий JSON в браузере.
+
+В `IncidentsPage.tsx` сразу после заголовка «Статус» добавьте в `<thead>`:
+
+```tsx
+<th style={thStyle}>Кто подтвердил</th>
+```
+
+В `incidents.map` на той же позиции внутри `<tr>` добавьте:
+
+```tsx
+<td style={tdStyle}>{incident.acknowledged_by ?? '—'}</td>
+```
+
+Проверьте оба статуса и узкое окно: число заголовков и ячеек должно совпасть. `??` подставит прочерк при `null` или `undefined`, но сохранит пустую строку. Никакого дополнительного запроса для ячейки не требуется.
+
+### Изменить внешний вид
+
+Общие правила находятся в [index.css](src/index.css), подключённом из `main.tsx`. На страницах есть и локальные объекты `CSSProperties`. Для таблицы начните с `tdStyle` и `thStyle`, для полей — с `selectStyle`. В `style={{ marginBottom: 12 }}` внешние скобки открывают выражение JSX, внутренние создают объект. CSS-свойство `margin-bottom` пишется как `marginBottom`, а число 12 здесь означает пиксели. Для CSS-класса используется `className`, например `<span className="incident-owner">`. Если новое правило не видно, в **Elements → Styles** проверьте, не перекрывает ли его встроенный `style`.
+
+### Добавить страницу «О системе»
+
+1. Создайте `src/pages/AboutPage.tsx` с именованным экспортом:
+
+   ```tsx
+   export function AboutPage() {
+     return <h2>О системе</h2>
+   }
+   ```
+
+2. В `App.tsx` добавьте `import { AboutPage } from './pages/AboutPage'`, а внутрь маршрута с `MainLayout` — `<Route path="/about" element={<AboutPage />} />`.
+3. В `PAGES` в `pages.ts` добавьте `{ name: 'О системе', path: '/about' },`.
+4. Проверьте переход из меню, прямой ввод `/about`, обновление страницы и кнопку «Назад». Если работает только прямой ввод — проверьте `PAGES`. Если ссылка ведёт на главную — проверьте `Route` и совпадение путей.
+
+## 6. Проверка и сборка
+
+В каталоге `frontend`:
+
+```bash
+npm run lint
+npm run build
+npm run preview
+```
+
+Oxlint проверяет правила кода. `build` сначала запускает TypeScript (`tsc -b`), затем Vite создаёт статические файлы в `dist/`. Работающий dev-сервер не гарантирует прохождения проверки типов. `preview` позволяет осмотреть результат сборки, но не проверяет конфигурацию Nginx. Не редактируйте `dist/` вручную: следующая сборка заменит содержимое.
+
+Для проверки именно контейнера из **корня репозитория**: `docker compose -f deploy/docker-compose.yml up -d --build frontend`. Если полный стек уже запущен, сравните экран на порту 80 с Vite. При прямой загрузке `/metrics` учитывайте совпадение пути с экспортом Prometheus в [общем Nginx](../deploy/nginx.conf): переход внутри SPA и запрос документа при перезагрузке обрабатываются по-разному.
+
+Дальше: [компоненты React](https://react.dev/learn) · [основы TypeScript](https://www.typescriptlang.org/docs/handbook/2/everyday-types.html) · [ключи TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/query-keys) · [настройка Vite](https://vite.dev/config/server-options.html).
