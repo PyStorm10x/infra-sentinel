@@ -350,7 +350,7 @@ export function IncidentsPage() {
                     else n.delete('host')
                   })
                 }
-                placeholder="web-01"
+                placeholder="infrasentineldev"
               />
             </div>
             <div className={styles.filterField}>

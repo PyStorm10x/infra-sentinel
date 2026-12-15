@@ -117,7 +117,7 @@ export function EventsPage() {
         </div>
         <div className={styles.filterField}>
           <span className={styles.filterLabel}>{S.filterHost}</span>
-          <input className={styles.input} value={host} onChange={(e) => setHost(e.target.value)} placeholder="web-01" />
+          <input className={styles.input} value={host} onChange={(e) => setHost(e.target.value)} placeholder="infrasentineldev" />
         </div>
       </div>
 

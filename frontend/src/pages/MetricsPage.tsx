@@ -26,7 +26,7 @@ import {
 import type { Column } from '../components/ui'
 import styles from '../styles/app.module.css'
 
-const HOSTS = ['web-01', 'db-01', 'backup-01']
+const HOSTS = ['infrasentineldev']
 const METRIC_NAMES = [
   'cpu.percent',
   'memory.percent',
@@ -53,7 +53,7 @@ type SeriesPoint = { time: string; [key: string]: string | number }
 
 export function MetricsPage() {
   const [range, setRange] = useState<TimeRange>('24h')
-  const [hosts, setHosts] = useState<string[]>(['web-01'])
+  const [hosts, setHosts] = useState<string[]>(['infrasentineldev'])
   const [metrics, setMetrics] = useState<string[]>(['cpu.percent'])
   const startIso = useMemo(() => rangeStart(range).toISOString(), [range])
   const hours = HOURS_BY_RANGE[range]

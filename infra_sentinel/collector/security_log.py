@@ -37,14 +37,16 @@ logger = logging.getLogger("infra-sentinel.collector.security")
 # Ключ словаря — это одновременно и тип события, который попадёт в базу, и
 # имя шаблона. Порядок перебора не важен: шаблоны не пересекаются.
 #
-# Разбор привязан к формату syslog (месяц, день, время). На системах с systemd
-# journald формат может отличаться — тогда шаблоны нужно дополнять.
+# Формат времени: на Ubuntu с rsyslog 8 (journald) timestamp приходит в
+# ISO-8601 («2026-12-15T23:41:26.134870+00:00»), поэтому шаблон — «всё до
+# первого пробела» (\S+). Само значение пока не используется: событие
+# сохраняется с текущим временем обработки.
 
 PATTERNS = {
     # Неудачная попытка входа: неверный пароль или ключ.
     # Самая частая запись при подборе пароля перебором.
     "ssh_failed_login": re.compile(
-        r"(?P<timestamp>\w+\s+\d+\s+\d+:\d+:\d+)\s+"
+        r"(?P<timestamp>\S+)\s+"
         r"(?P<host>\S+)\s+sshd\[(?P<pid>\d+)\]:\s+"
         r"Failed\s+(password|publickey)\s+for\s+"
         r"(?:(invalid\s+user\s+)?(?P<invalid_user>\S+)\s+)?"
@@ -54,7 +56,7 @@ PATTERNS = {
     # Успешный вход. Сам по себе не подозрителен, но нужен для сопоставления:
     # успешный вход после серии неудачных — типичная картина взлома.
     "ssh_accepted_login": re.compile(
-        r"(?P<timestamp>\w+\s+\d+\s+\d+:\d+:\d+)\s+"
+        r"(?P<timestamp>\S+)\s+"
         r"(?P<host>\S+)\s+sshd\[(?P<pid>\d+)\]:\s+"
         r"Accepted\s+(?P<method>\S+)\s+for\s+"
         r"(?P<user>\S+)\s+from\s+"
@@ -64,7 +66,7 @@ PATTERNS = {
     # Вызов sudo. Группа detail захватывает всю остальную строку:
     # там указаны рабочий каталог, целевой пользователь и сама команда.
     "sudo_command": re.compile(
-        r"(?P<timestamp>\w+\s+\d+\s+\d+:\d+:\d+)\s+"
+        r"(?P<timestamp>\S+)\s+"
         r"(?P<host>\S+)\s+sudo:\s+"
         r"(?P<user>\S+)\s+:\s+"
         r"(?P<detail>.*)",
@@ -72,14 +74,14 @@ PATTERNS = {
     # Попытка входа под несуществующим пользователем. Признак разведки
     # или перебора распространённых имён (root, admin, test).
     "ssh_invalid_user": re.compile(
-        r"(?P<timestamp>\w+\s+\d+\s+\d+:\d+:\d+)\s+"
+        r"(?P<timestamp>\S+)\s+"
         r"(?P<host>\S+)\s+sshd\[(?P<pid>\d+)\]:\s+"
         r"Invalid\s+user\s+(?P<user>\S+)\s+from\s+"
         r"(?P<source_ip>\S+)",
     ),
     # Открытие или закрытие сессии через PAM.
     "session_opened": re.compile(
-        r"(?P<timestamp>\w+\s+\d+\s+\d+:\d+:\d+)\s+"
+        r"(?P<timestamp>\S+)\s+"
         r"(?P<host>\S+)\s+sshd\[(?P<pid>\d+)\]:\s+"
         r"pam_unix\(sshd:\S+\):\s+"
         r"session\s+(?P<action>opened|closed)\s+for\s+user\s+(?P<user>\S+)",
