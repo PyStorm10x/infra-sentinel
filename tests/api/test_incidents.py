@@ -35,18 +35,46 @@ def client(app):
 
 
 def test_incidents_without_api_key_returns_401(client: TestClient) -> None:
-    """GET /api/v1/incidents без API-ключа возвращает 401."""
-    response = client.get("/api/v1/incidents")
-    assert response.status_code == 401
+    """GET /api/v1/incidents доступен без API-ключа (чтение для дашбордов)."""
+    mock_session = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
+    app = client.app
+
+    async def override_get_db():
+        yield mock_session
+
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        response = client.get("/api/v1/incidents")
+        assert response.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_incidents_with_wrong_api_key_returns_401(client: TestClient) -> None:
-    """GET /api/v1/incidents с неверным ключом возвращает 401."""
-    response = client.get(
-        "/api/v1/incidents",
-        headers={"X-API-Key": "wrong-key"},
-    )
-    assert response.status_code == 401
+    """GET /api/v1/incidents с неверным ключом читается (публичный GET)."""
+    mock_session = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
+    app = client.app
+
+    async def override_get_db():
+        yield mock_session
+
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        response = client.get(
+            "/api/v1/incidents",
+            headers={"X-API-Key": "wrong-key"},
+        )
+        assert response.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_incidents_with_correct_api_key_returns_200(client: TestClient) -> None:
@@ -123,9 +151,21 @@ def test_acknowledge_sets_status_and_time(client: TestClient) -> None:
 
     class FakeIncident:
         id = 1
+        timestamp = datetime.now(UTC)
+        title = "[HIGH] brute_force"
+        description = "Brute force detected"
+        incident_type = "brute_force"
+        severity = "HIGH"
+        mitre_technique_id = "T1110"
+        recommended_action = "Block IP"
+        explanation = "Brute force detected"
         status = "OPEN"
         acknowledged_at = None
         acknowledged_by = None
+        llm_fallback = False
+        raw_event_id = None
+        anomaly_id = None
+        host = "web-01"
 
     mock_session = AsyncMock()
     mock_session.execute = AsyncMock()

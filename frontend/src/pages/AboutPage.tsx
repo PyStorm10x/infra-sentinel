@@ -46,10 +46,10 @@ export function AboutPage() {
 
       <Card title={S.aboutLinks}>
         <div className={styles.stack}>
-          {/* # PORTFOLIO-TODO: указать реальный URL репозитория проекта */}
-          <a href="https://github.com/" target="_blank" rel="noreferrer">
+          <a href="https://github.com/pystorm10x/infra-sentinel" target="_blank" rel="noreferrer">
             {S.aboutRepo} (GitHub)
           </a>
+          {/* // # PORTFOLIO-TODO: replace with final repository URL */}
           <a href="/docs" target="_blank" rel="noreferrer">
             {S.aboutDocs}
           </a>

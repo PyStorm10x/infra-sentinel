@@ -18,10 +18,10 @@ import {
   YAxis,
 } from 'recharts'
 import { S } from '../i18n/strings'
-import { formatDate, formatTime, rangeStart } from '../lib/format'
+import { formatDate, formatNumber, formatTime, rangeStart } from '../lib/format'
 import type { TimeRange } from '../lib/format'
-import { api, isDemoMode } from '../services/api'
-import type { Anomaly, Incident, Metric, SecurityEvent, Severity } from '../services/api'
+import { api, fetchMetricsAggregate, isDemoMode } from '../services/api'
+import type { AggregatePoint, Anomaly, Incident, SecurityEvent, Severity } from '../services/api'
 import { useIncidentStream } from '../hooks/useIncidentStream'
 import {
   ApiKeyGate,
@@ -39,46 +39,111 @@ import {
 import type { Column } from '../components/ui'
 import styles from '../styles/app.module.css'
 
-const HOSTS = ['web-01', 'db-01', 'backup-01']
 const SEVERITIES: Severity[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
 const SEVERITY_COLORS: Record<Severity, string> = {
-  LOW: '#38bdf8',
-  MEDIUM: '#f59e0b',
-  HIGH: '#fb7185',
-  CRITICAL: '#ef4444',
+  LOW: 'var(--sev-low)',
+  MEDIUM: 'var(--sev-medium)',
+  HIGH: 'var(--sev-high)',
+  CRITICAL: 'var(--sev-critical)',
 }
+const HOURS_BY_RANGE: Record<TimeRange, number> = {
+  '1h': 1,
+  '6h': 6,
+  '24h': 24,
+  '7d': 168,
+}
+const CPU_COLORS = [
+  'var(--color-cpu)',
+  'var(--color-memory)',
+  'var(--color-network)',
+  'var(--color-disk)',
+  'var(--color-accent)',
+]
+const MEMORY_COLORS = [
+  'var(--color-memory)',
+  'var(--color-cpu)',
+  'var(--color-network)',
+  'var(--color-disk)',
+  'var(--color-accent)',
+]
+type SourceFilter = 'collector' | 'demo' | 'all'
+const SOURCE_OPTIONS: { value: SourceFilter; label: string }[] = [
+  { value: 'collector', label: 'Реальные' },
+  { value: 'demo', label: 'Демо' },
+  { value: 'all', label: 'Все' },
+]
 
 type ChartPoint = { time: string; [key: string]: string | number }
 
-function buildSeries(metrics: Metric[]): ChartPoint[] {
+function buildAggregateSeries(points: AggregatePoint[]): ChartPoint[] {
   const map = new Map<string, ChartPoint>()
-  for (const m of metrics) {
-    const row = map.get(m.timestamp) ?? { time: m.timestamp }
-    row[m.host] = m.value
-    map.set(m.timestamp, row)
+  for (const p of points) {
+    const row = map.get(p.bucket) ?? { time: p.bucket }
+    row[p.host] = p.value
+    map.set(p.bucket, row)
   }
-  return [...map.values()].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime())
+  return [...map.values()].sort((a, b) => String(a.time).localeCompare(String(b.time)))
 }
 
-async function fetchMetricSeries(metricName: string, since: string): Promise<Metric[]> {
-  const responses = await Promise.all(
-    HOSTS.map((host) =>
-      api.get<Metric[]>('/metrics', {
-        params: { metric_name: metricName, host, since, limit: 5000 },
-      }),
-    ),
+type TooltipEntry = { name?: string | number; value?: string | number; color?: string }
+
+function ChartTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean
+  payload?: TooltipEntry[]
+  label?: string | number
+}) {
+  if (!active || !payload?.length) return null
+  return (
+    <div
+      style={{
+        background: 'var(--color-bg-card-elev)',
+        border: '1px solid var(--color-border)',
+        borderRadius: 8,
+        padding: '8px 12px',
+        backdropFilter: 'blur(8px)',
+      }}
+    >
+      <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 4 }}>
+        {formatDate(String(label))}
+      </div>
+      {payload.map((entry, idx) => (
+        <div
+          key={`${entry.name}-${idx}`}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              background: entry.color ?? 'var(--color-accent)',
+            }}
+          />
+          <span style={{ color: 'var(--color-text-muted)' }}>{entry.name}</span>
+          <span style={{ color: 'var(--color-text)', fontVariantNumeric: 'tabular-nums' }}>
+            {typeof entry.value === 'number' ? formatNumber(entry.value) : entry.value}
+          </span>
+        </div>
+      ))}
+    </div>
   )
-  return responses.flatMap((r) => r.data)
 }
 
 export function DashboardPage() {
   const [range, setRange] = useState<TimeRange>('24h')
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('collector')
   const [toast, setToast] = useState('')
   const [keyGate, setKeyGate] = useState(false)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const startIso = useMemo(() => rangeStart(range).toISOString(), [range])
   const start24h = useMemo(() => rangeStart('24h').toISOString(), [])
+  const hours = HOURS_BY_RANGE[range]
+  const sourceParam = sourceFilter === 'all' ? undefined : sourceFilter
 
   const incidentsQ = useQuery({
     queryKey: ['incidents'],
@@ -87,14 +152,28 @@ export function DashboardPage() {
   })
 
   const cpuQ = useQuery({
-    queryKey: ['dashboard-cpu', startIso],
-    queryFn: () => fetchMetricSeries('cpu.percent', startIso),
+    queryKey: ['dashboard-cpu', hours, sourceFilter],
+    queryFn: async () =>
+      (
+        await fetchMetricsAggregate({
+          metric_name: 'cpu.percent',
+          hours,
+          source: sourceParam,
+        })
+      ).data,
     refetchInterval: 30000,
   })
 
   const memQ = useQuery({
-    queryKey: ['dashboard-memory', startIso],
-    queryFn: () => fetchMetricSeries('memory.percent', startIso),
+    queryKey: ['dashboard-memory', hours, sourceFilter],
+    queryFn: async () =>
+      (
+        await fetchMetricsAggregate({
+          metric_name: 'memory.percent',
+          hours,
+          source: sourceParam,
+        })
+      ).data,
     refetchInterval: 30000,
   })
 
@@ -142,10 +221,18 @@ export function DashboardPage() {
     (i) => i.severity === 'CRITICAL' && inRange(i.timestamp, start24h),
   ).length
   const kpiAnomalies = anomalies.filter((a) => inRange(a.timestamp, start24h)).length
-  const kpiHosts = new Set((cpuQ.data ?? []).map((m) => m.host)).size
+  const kpiHosts = new Set((cpuQ.data ?? []).map((p) => p.host)).size
 
-  const cpuSeries = useMemo(() => buildSeries(cpuQ.data ?? []), [cpuQ.data])
-  const memSeries = useMemo(() => buildSeries(memQ.data ?? []), [memQ.data])
+  const cpuSeries = useMemo(() => buildAggregateSeries(cpuQ.data ?? []), [cpuQ.data])
+  const memSeries = useMemo(() => buildAggregateSeries(memQ.data ?? []), [memQ.data])
+  const cpuHosts = useMemo(
+    () => Array.from(new Set((cpuQ.data ?? []).map((p) => p.host))),
+    [cpuQ.data],
+  )
+  const memHosts = useMemo(
+    () => Array.from(new Set((memQ.data ?? []).map((p) => p.host))),
+    [memQ.data],
+  )
 
   const severityData = useMemo(() => {
     const counts: Record<string, number> = { LOW: 0, MEDIUM: 0, HIGH: 0, CRITICAL: 0 }
@@ -232,6 +319,21 @@ export function DashboardPage() {
       <div className={styles.pageHeader}>
         <h1 className={styles.pageTitle}>{S.pageDashboard}</h1>
         <div className={styles.pageActions}>
+          <span className={styles.filterLabel}>Данные:</span>
+          <div className={styles.segmented} role="group" aria-label="Источник данных">
+            {SOURCE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`${styles.segmentedButton} ${
+                  sourceFilter === opt.value ? styles.segmentedButtonActive : ''
+                }`}
+                onClick={() => setSourceFilter(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <TimeRangePicker value={range} onChange={setRange} />
           {isDemoMode() && (
             <button
@@ -247,10 +349,10 @@ export function DashboardPage() {
       </div>
 
       <div className={styles.kpiGrid}>
-        <KpiCard label={S.kpiOpen} value={kpiOpen} />
-        <KpiCard label={S.kpiCritical} value={kpiCritical} />
-        <KpiCard label={S.kpiAnomalies} value={kpiAnomalies} />
-        <KpiCard label={S.kpiHosts} value={kpiHosts} />
+        <KpiCard label={S.kpiOpen} value={kpiOpen} accent="var(--sev-critical)" />
+        <KpiCard label={S.kpiCritical} value={kpiCritical} accent="var(--sev-high)" />
+        <KpiCard label={S.kpiAnomalies} value={kpiAnomalies} accent="var(--sev-medium)" />
+        <KpiCard label={S.kpiHosts} value={kpiHosts} accent="var(--color-accent)" />
       </div>
 
       <div className={styles.grid2}>
@@ -261,13 +363,22 @@ export function DashboardPage() {
             <div className={styles.chartWrap}>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={cpuSeries}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} minTickGap={30} />
-                  <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                  <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                  <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} minTickGap={30} />
+                  <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
+                  <Tooltip content={<ChartTooltip />} />
                   <Legend />
-                  {HOSTS.map((host, idx) => (
-                    <Line key={host} type="monotone" dataKey={host} stroke={['#4f8cff', '#22d3ee', '#f59e0b'][idx]} dot={false} strokeWidth={2} />
+                  {cpuHosts.map((host, idx) => (
+                    <Line
+                      key={host}
+                      type="monotone"
+                      dataKey={host}
+                      name={host}
+                      stroke={CPU_COLORS[idx % CPU_COLORS.length]}
+                      strokeWidth={2.5}
+                      dot={false}
+                      activeDot={{ r: 5, strokeWidth: 2, stroke: 'var(--color-bg-card)' }}
+                    />
                   ))}
                 </LineChart>
               </ResponsiveContainer>
@@ -282,13 +393,22 @@ export function DashboardPage() {
             <div className={styles.chartWrap}>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={memSeries}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} minTickGap={30} />
-                  <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                  <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                  <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} minTickGap={30} />
+                  <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
+                  <Tooltip content={<ChartTooltip />} />
                   <Legend />
-                  {HOSTS.map((host, idx) => (
-                    <Line key={host} type="monotone" dataKey={host} stroke={['#4f8cff', '#22d3ee', '#f59e0b'][idx]} dot={false} strokeWidth={2} />
+                  {memHosts.map((host, idx) => (
+                    <Line
+                      key={host}
+                      type="monotone"
+                      dataKey={host}
+                      name={host}
+                      stroke={MEMORY_COLORS[idx % MEMORY_COLORS.length]}
+                      strokeWidth={2.5}
+                      dot={false}
+                      activeDot={{ r: 5, strokeWidth: 2, stroke: 'var(--color-bg-card)' }}
+                    />
                   ))}
                 </LineChart>
               </ResponsiveContainer>
@@ -310,7 +430,7 @@ export function DashboardPage() {
                       <Cell key={d.name} fill={SEVERITY_COLORS[d.name as Severity]} />
                     ))}
                   </Pie>
-                  <Tooltip contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
+                  <Tooltip contentStyle={{ background: 'var(--color-bg-card-elev)', border: '1px solid var(--color-border)', borderRadius: 8 }} />
                   <Legend />
                 </PieChart>
               </ResponsiveContainer>
@@ -325,11 +445,11 @@ export function DashboardPage() {
             <div className={styles.chartWrap}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={eventsByType}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis dataKey="name" tick={{ fill: 'var(--text-muted)', fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={55} />
-                  <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                  <Tooltip contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
-                  <Bar dataKey="value" fill="#4f8cff" radius={[4, 4, 0, 0]} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                  <XAxis dataKey="name" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={55} />
+                  <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
+                  <Tooltip contentStyle={{ background: 'var(--color-bg-card-elev)', border: '1px solid var(--color-border)', borderRadius: 8 }} />
+                  <Bar dataKey="value" fill="var(--color-accent)" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -343,12 +463,12 @@ export function DashboardPage() {
         ) : (
           <div className={styles.chartWrap}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={topIps} layout="vertical" margin={{ left: 20, right: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis type="number" tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                <YAxis type="category" dataKey="ip" width={110} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                <Tooltip contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
-                <Bar dataKey="value" fill="#fb7185" radius={[0, 4, 4, 0]} />
+                <BarChart data={topIps} layout="vertical" margin={{ left: 20, right: 20 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                <XAxis type="number" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
+                <YAxis type="category" dataKey="ip" width={110} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
+                <Tooltip contentStyle={{ background: 'var(--color-bg-card-elev)', border: '1px solid var(--color-border)', borderRadius: 8 }} />
+                <Bar dataKey="value" fill="var(--sev-high)" radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

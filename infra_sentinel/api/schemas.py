@@ -204,5 +204,6 @@ class LLMAnalysisResult(BaseModel):
     incident_type: str
     severity: str = Field(pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")  # LOW|MEDIUM|HIGH|CRITICAL
     mitre_technique_id: str
+    title: str | None = None
     recommended_action: str
     explanation: str

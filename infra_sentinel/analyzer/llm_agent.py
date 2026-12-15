@@ -58,8 +58,9 @@ FALLBACK_INCIDENT = {
     "incident_type": "unclassified",
     "severity": "MEDIUM",
     "mitre_technique_id": "unknown",
-    "recommended_action": "Investigate the event manually. Review logs and check for related activities.",
-    "explanation": "LLM service unavailable. Event saved for manual review.",
+    "title": "Требуется ручной разбор инцидента",
+    "recommended_action": "Проверьте событие вручную. Изучите логи и проверьте связанную активность.",
+    "explanation": "Сервис LLM недоступен. Событие сохранено для ручного разбора.",
 }
 
 # Техники MITRE ATT&CK для наполнения векторной базы.
@@ -357,6 +358,7 @@ Return your analysis as a STRICT JSON object with these exact fields:
   "incident_type": "type of incident (e.g., brute_force, unauthorized_access, privilege_escalation)",
   "severity": "LOW|MEDIUM|HIGH|CRITICAL",
   "mitre_technique_id": "MITRE technique ID (e.g., T1110) or 'unknown'",
+  "title": "краткий заголовок инцидента на русском",
   "recommended_action": "specific recommended action",
   "explanation": "brief explanation of the analysis"
 }}
@@ -365,6 +367,15 @@ Rules:
 - Return ONLY valid JSON, no markdown, no extra text
 - severity must be one of: LOW, MEDIUM, HIGH, CRITICAL
 - mitre_technique_id must be a valid MITRE ID or 'unknown'
+
+IMPORTANT — language rules for your response:
+- Respond in Russian (ru).
+- Fields title, description, explanation, recommended_action MUST be in Russian.
+- Technical identifiers MUST stay in English exactly as given:
+  mitre_technique_id (e.g. "T1110"), severity values (LOW/MEDIUM/HIGH/CRITICAL),
+  incident_type slugs (e.g. "brute_force"), metric names (e.g. "cpu.percent"),
+  host names, IP addresses.
+- Do not translate, transliterate, or re-case technical identifiers.
 """
 
             response = chat.chat(
@@ -423,8 +434,11 @@ Rules:
         в метриках. В заголовок выносится уровень критичности и тип — этого
         достаточно, чтобы отличить инциденты в списке.
         """
+        title = analysis.get("title") or (
+            f"[{analysis.get('severity', 'MEDIUM')}] {analysis.get('incident_type', 'unknown')}"
+        )
         incident = Incident(
-            title=f"[{analysis.get('severity', 'MEDIUM')}] {analysis.get('incident_type', 'unknown')}",
+            title=title,
             description=analysis.get("explanation", ""),
             incident_type=analysis.get("incident_type"),
             severity=analysis.get("severity", "MEDIUM"),
@@ -510,8 +524,8 @@ Rules:
                 f"Severity: *{incident.severity}*\n"
                 f"Type: {incident.incident_type or 'unknown'}\n"
                 f"MITRE: {incident.mitre_technique_id or 'N/A'}\n\n"
-                f"{incident.description or 'No description'}\n\n"
-                f"Action: {incident.recommended_action or 'Investigate manually'}"
+                f"{incident.description or 'Описание отсутствует'}\n\n"
+                f"Action: {incident.recommended_action or 'Проверьте вручную'}"
             )
 
             async with httpx.AsyncClient() as client:
@@ -574,7 +588,8 @@ Rules:
 
             # Если у аномалии нет описания, формируется текстовое по шаблону.
             analysis = await self._analyze_with_llm(
-                anomaly.description or f"Anomaly in {anomaly.metric_name}: {anomaly.value}",
+                anomaly.description
+                or f"Обнаружена аномалия метрики {anomaly.metric_name}: {anomaly.value}",
                 mitre_context,
             )
 

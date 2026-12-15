@@ -13,7 +13,7 @@ import {
 import { S } from '../i18n/strings'
 import { formatDate, formatTime, formatNumber, rangeStart } from '../lib/format'
 import type { TimeRange } from '../lib/format'
-import { api } from '../services/api'
+import { api, fetchMetricsAggregate } from '../services/api'
 import type { Metric } from '../services/api'
 import {
   Card,
@@ -34,7 +34,20 @@ const METRIC_NAMES = [
   'network.bytes_recv',
   'disk.usage_percent',
 ]
-const COLORS = ['#4f8cff', '#22d3ee', '#f59e0b', '#fb7185', '#a78bfa', '#34d399']
+const COLORS = [
+  'var(--color-cpu)',
+  'var(--color-memory)',
+  'var(--color-network)',
+  'var(--color-disk)',
+  'var(--color-accent)',
+  'var(--sev-high)',
+]
+const HOURS_BY_RANGE: Record<TimeRange, number> = {
+  '1h': 1,
+  '6h': 6,
+  '24h': 24,
+  '7d': 168,
+}
 
 type SeriesPoint = { time: string; [key: string]: string | number }
 
@@ -43,6 +56,7 @@ export function MetricsPage() {
   const [hosts, setHosts] = useState<string[]>(['web-01'])
   const [metrics, setMetrics] = useState<string[]>(['cpu.percent'])
   const startIso = useMemo(() => rangeStart(range).toISOString(), [range])
+  const hours = HOURS_BY_RANGE[range]
 
   const toggle = (list: string[], value: string, setter: (v: string[]) => void) => {
     if (list.includes(value)) {
@@ -72,6 +86,24 @@ export function MetricsPage() {
     refetchInterval: 30000,
   })
 
+  const aggQ = useQuery({
+    queryKey: ['metrics-aggregate', hours, hosts, metrics],
+    queryFn: async () => {
+      const results = await Promise.all(
+        metrics.map(async (metric) => {
+          const response = await fetchMetricsAggregate({
+            metric_name: metric,
+            hours,
+            hosts: hosts.join(','),
+          })
+          return { metric, points: response.data }
+        }),
+      )
+      return results
+    },
+    refetchInterval: 30000,
+  })
+
   const seriesKeys = useMemo(
     () => hosts.flatMap((h) => metrics.map((m) => ({ host: h, metric: m, key: `${h} · ${m}` }))),
     [hosts, metrics],
@@ -79,17 +111,15 @@ export function MetricsPage() {
 
   const chartData = useMemo(() => {
     const map = new Map<string, SeriesPoint>()
-    for (const group of seriesQ.data ?? []) {
-      for (const row of group.rows) {
-        const point = map.get(row.timestamp) ?? { time: row.timestamp }
-        point[`${group.host} · ${group.metric}`] = row.value
-        map.set(row.timestamp, point)
+    for (const group of aggQ.data ?? []) {
+      for (const point of group.points) {
+        const row = map.get(point.bucket) ?? { time: point.bucket }
+        row[`${point.host} · ${group.metric}`] = point.value
+        map.set(point.bucket, row)
       }
     }
-    return [...map.values()].sort(
-      (a, b) => new Date(a.time).getTime() - new Date(b.time).getTime(),
-    )
-  }, [seriesQ.data])
+    return [...map.values()].sort((a, b) => String(a.time).localeCompare(String(b.time)))
+  }, [aggQ.data])
 
   const latestRows = useMemo(() => {
     const all = (seriesQ.data ?? []).flatMap((g) => g.rows)
@@ -145,10 +175,17 @@ export function MetricsPage() {
         </div>
       </div>
 
-      {seriesQ.isLoading && <CardSkeleton height={260} />}
-      {seriesQ.isError && <ErrorState onRetry={() => void seriesQ.refetch()} />}
+      {(seriesQ.isLoading || aggQ.isLoading) && <CardSkeleton height={260} />}
+      {(seriesQ.isError || aggQ.isError) && (
+        <ErrorState
+          onRetry={() => {
+            void seriesQ.refetch()
+            void aggQ.refetch()
+          }}
+        />
+      )}
 
-      {!seriesQ.isLoading && !seriesQ.isError && (
+      {!seriesQ.isLoading && !seriesQ.isError && !aggQ.isLoading && !aggQ.isError && (
         <>
           <Card title={S.pageMetrics}>
             {chartData.length === 0 ? (
@@ -157,19 +194,21 @@ export function MetricsPage() {
               <div className={styles.chartWrap} style={{ height: 320 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} minTickGap={30} />
-                    <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                    <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                    <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} minTickGap={30} />
+                    <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
+                    <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={{ background: 'var(--color-bg-card-elev)', border: '1px solid var(--color-border)', borderRadius: 8 }} />
                     <Legend />
                     {seriesKeys.map((s, idx) => (
                       <Line
                         key={s.key}
                         type="monotone"
                         dataKey={s.key}
+                        name={s.key}
                         stroke={COLORS[idx % COLORS.length]}
                         dot={false}
-                        strokeWidth={2}
+                        strokeWidth={2.5}
+                        activeDot={{ r: 5, strokeWidth: 2, stroke: 'var(--color-bg-card)' }}
                         connectNulls
                       />
                     ))}

@@ -29,6 +29,29 @@
   --radius-sm: 8px;
   --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, Consolas, 'SFMono-Regular', monospace;
+
+  --color-cpu: #f97316;
+  --color-memory: #8b5cf6;
+  --color-network: #10b981;
+  --color-disk: #eab308;
+
+  --color-bg-page: #0b0f17;
+  --color-bg-card: #131a26;
+  --color-bg-card-elev: #1a2332;
+  --color-border: #1f2a3a;
+  --color-accent: #3b82f6;
+  --color-accent-soft: rgba(59, 130, 246, 0.12);
+  --color-text: #e6edf5;
+  --color-text-muted: #8b96a8;
+
+  --sev-low: #10b981;
+  --sev-low-bg: rgba(16, 185, 129, 0.12);
+  --sev-medium: #eab308;
+  --sev-medium-bg: rgba(234, 179, 8, 0.12);
+  --sev-high: #f97316;
+  --sev-high-bg: rgba(249, 115, 22, 0.12);
+  --sev-critical: #ef4444;
+  --sev-critical-bg: rgba(239, 68, 68, 0.15);
   color-scheme: dark;
 }
 
@@ -58,5 +81,28 @@
   --high: #e11d48;
   --critical: #dc2626;
   --shadow: 0 10px 24px rgba(23, 32, 51, 0.08);
+
+  --color-cpu: #f97316;
+  --color-memory: #8b5cf6;
+  --color-network: #10b981;
+  --color-disk: #eab308;
+
+  --color-bg-page: #f8fafc;
+  --color-bg-card: #ffffff;
+  --color-bg-card-elev: #ffffff;
+  --color-border: #e2e8f0;
+  --color-accent: #3b82f6;
+  --color-accent-soft: rgba(59, 130, 246, 0.12);
+  --color-text: #0f172a;
+  --color-text-muted: #64748b;
+
+  --sev-low: #10b981;
+  --sev-low-bg: rgba(16, 185, 129, 0.12);
+  --sev-medium: #eab308;
+  --sev-medium-bg: rgba(234, 179, 8, 0.12);
+  --sev-high: #f97316;
+  --sev-high-bg: rgba(249, 115, 22, 0.12);
+  --sev-critical: #ef4444;
+  --sev-critical-bg: rgba(239, 68, 68, 0.15);
   color-scheme: light;
 }

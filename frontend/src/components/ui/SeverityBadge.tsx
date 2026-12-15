@@ -9,5 +9,10 @@ const CLASS: Record<string, string> = {
 
 export function SeverityBadge({ severity }: { severity: string }) {
   const cls = CLASS[severity] ?? styles.badgeLow
-  return <span className={`${styles.badge} ${cls}`}>{severity}</span>
+  return (
+    <span className={`${styles.badge} ${cls}`}>
+      <span className={styles.badgeDot} />
+      {severity}
+    </span>
+  )
 }

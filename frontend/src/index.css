@@ -13,8 +13,9 @@ body,
 
 body {
   font-family: var(--sans);
-  background: var(--bg);
-  color: var(--text);
+  background: radial-gradient(1200px 600px at 20% -10%, #1a2740 0%, var(--color-bg-page) 60%);
+  min-height: 100vh;
+  color: var(--color-text);
   font-size: 14px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;

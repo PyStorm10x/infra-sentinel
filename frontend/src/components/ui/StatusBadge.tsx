@@ -8,5 +8,11 @@ const CLASS: Record<string, string> = {
 
 export function StatusBadge({ status }: { status: string }) {
   const cls = CLASS[status] ?? styles.badgeOpen
-  return <span className={`${styles.badge} ${cls}`}>{status}</span>
+  const pulse = status === 'OPEN' ? styles.badgeDotPulse : ''
+  return (
+    <span className={`${styles.badge} ${cls}`}>
+      <span className={`${styles.badgeDot} ${pulse}`} />
+      {status}
+    </span>
+  )
 }

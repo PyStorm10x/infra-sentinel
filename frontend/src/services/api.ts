@@ -36,6 +36,21 @@ export interface Metric {
   labels: Record<string, unknown>
 }
 
+export type AggregatePoint = {
+  bucket: string
+  host: string
+  value: number
+  max: number
+  min: number
+}
+
+export const fetchMetricsAggregate = (params: {
+  metric_name: string
+  hours: number
+  source?: 'demo' | 'collector'
+  hosts?: string
+}) => api.get<AggregatePoint[]>('/metrics/aggregate', { params })
+
 export interface SecurityEvent {
   id: number
   timestamp: string

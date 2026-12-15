@@ -77,8 +77,8 @@ def test_fallback_incident_structure() -> None:
     assert FALLBACK_INCIDENT["incident_type"] == "unclassified"
     assert FALLBACK_INCIDENT["severity"] == "MEDIUM"
     assert FALLBACK_INCIDENT["mitre_technique_id"] == "unknown"
-    assert "Investigate" in FALLBACK_INCIDENT["recommended_action"]
-    assert "unavailable" in FALLBACK_INCIDENT["explanation"]
+    assert "Проверьте" in FALLBACK_INCIDENT["recommended_action"]
+    assert "недоступен" in FALLBACK_INCIDENT["explanation"]
 
 
 # ─── Agent Initialization ───
@@ -227,7 +227,8 @@ async def test_analyze_with_llm_valid_response(agent: LLMIncidentAgent) -> None:
     mock_response.choices = [mock_choice]
 
     mock_chat_instance = MagicMock()
-    mock_chat_instance.return_value = mock_response
+    # GigaChat().chat({"messages": [...]}) возвращает объект ответа с choices
+    mock_chat_instance.chat.return_value = mock_response
 
     # Патчим GigaChat на уровне модуля gigachat, так как импорт происходит внутри функции
     with patch("gigachat.GigaChat", return_value=mock_chat_instance):
@@ -400,14 +401,17 @@ async def test_run_finds_events_without_incidents(agent: LLMIncidentAgent) -> No
     original_running = agent._running
     agent._running = True
 
-    # Мокаем sleep чтобы он останавливал цикл
-    async def fake_sleep(seconds):
+    # Цикл run() ждёт _wakeup с таймаутом: останавливаем его на первом ожидании
+    async def fake_wait_for(awaitable, timeout=None):
         agent._running = False
+        awaitable.close()
+        return None
 
     with (
+        patch.object(agent, "_listen_for_events", new_callable=AsyncMock),
         patch.object(agent, "process_security_event", new_callable=AsyncMock) as mock_process,
         patch.object(agent, "process_anomaly", new_callable=AsyncMock),
-        patch("asyncio.sleep", side_effect=fake_sleep),
+        patch("asyncio.wait_for", side_effect=fake_wait_for),
     ):
         await agent.run()
 

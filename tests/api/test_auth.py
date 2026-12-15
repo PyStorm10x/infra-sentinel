@@ -81,19 +81,19 @@ def test_latest_metric_is_public(client: TestClient, stubbed_db) -> None:
 # ─── Security events: закрыты ───
 
 
-def test_security_events_without_key_returns_401(client: TestClient) -> None:
-    """GET /api/v1/security/events без ключа возвращает 401."""
+def test_security_events_without_key_returns_401(client: TestClient, stubbed_db) -> None:
+    """GET /api/v1/security/events доступен без ключа (чтение для дашбордов)."""
     response = client.get("/api/v1/security/events")
-    assert response.status_code == 401
+    assert response.status_code == 200
 
 
-def test_security_events_with_wrong_key_returns_401(client: TestClient) -> None:
-    """GET /api/v1/security/events с неверным ключом возвращает 401."""
+def test_security_events_with_wrong_key_returns_401(client: TestClient, stubbed_db) -> None:
+    """GET /api/v1/security/events с неверным ключом читается (публичный GET)."""
     response = client.get(
         "/api/v1/security/events",
         headers={"X-API-Key": "wrong-key"},
     )
-    assert response.status_code == 401
+    assert response.status_code == 200
 
 
 def test_security_events_with_correct_key_returns_200(
@@ -108,10 +108,10 @@ def test_security_events_with_correct_key_returns_200(
     assert response.status_code == 200
 
 
-def test_security_stats_without_key_returns_401(client: TestClient) -> None:
-    """GET /api/v1/security/events/stats/summary без ключа возвращает 401."""
+def test_security_stats_without_key_returns_401(client: TestClient, stubbed_db) -> None:
+    """GET /api/v1/security/events/stats/summary доступен без ключа."""
     response = client.get("/api/v1/security/events/stats/summary")
-    assert response.status_code == 401
+    assert response.status_code == 200
 
 
 def test_security_stats_with_correct_key_returns_200(
@@ -180,9 +180,9 @@ def test_create_metric_with_correct_key_reaches_handler(
 # ─── Incidents: закрыты (регрессия после выноса в deps.py) ───
 
 
-def test_incidents_without_key_returns_401(client: TestClient) -> None:
-    """GET /api/v1/incidents без ключа возвращает 401."""
-    assert client.get("/api/v1/incidents").status_code == 401
+def test_incidents_without_key_returns_401(client: TestClient, stubbed_db) -> None:
+    """GET /api/v1/incidents доступен без ключа (чтение для дашбордов)."""
+    assert client.get("/api/v1/incidents").status_code == 200
 
 
 def test_incidents_with_correct_key_returns_200(

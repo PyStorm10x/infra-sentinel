@@ -101,7 +101,7 @@ async def seed_metrics(session) -> list[Metric]:
                     metric_name=metric_name,
                     value=value,
                     host=host,
-                    labels={},
+                    labels={"source": "demo"},
                 )
                 metrics_to_add.append(metric)
 
@@ -164,7 +164,13 @@ async def seed_security_events(session) -> None:
             )
 
     # 5× ssh_success_login (разные IP)
-    success_ips = ["198.51.100.10", "198.51.100.20", "198.51.100.30", "198.51.100.40", "198.51.100.50"]
+    success_ips = [
+        "198.51.100.10",
+        "198.51.100.20",
+        "198.51.100.30",
+        "198.51.100.40",
+        "198.51.100.50",
+    ]
     for i, ip in enumerate(success_ips):
         ts = now - timedelta(hours=2) + timedelta(minutes=i * 15)
         raw_log = f"Accepted password for ubuntu from {ip} port {50000 + i} ssh2"
@@ -201,7 +207,10 @@ async def seed_anomalies(session, spike_metrics: list[Metric]) -> None:
     scores = [-0.6, -0.7, -0.8, -0.9, -0.95]
 
     for i, metric in enumerate(spike_metrics[:5]):
-        desc = f"Anomaly detected: {metric.metric_name} = {metric.value:.1f} on {metric.host}"
+        desc = (
+            f"Обнаружена аномалия метрики {metric.metric_name} = {metric.value:.1f} "
+            f"на хосте {metric.host}"
+        )
         if desc not in existing_desc:
             anomalies_to_add.append(
                 Anomaly(
@@ -233,27 +242,99 @@ async def seed_incidents(session, anomalies: list[Anomaly], events: list[Securit
     incidents_to_add: list[Incident] = []
 
     incident_templates = [
-        ("[CRITICAL] brute_force", "CRITICAL", "T1110", "Multiple failed SSH login attempts detected", True),
-        ("[HIGH] unauthorized_access", "HIGH", "T1078", "Valid credentials used from unusual location", False),
-        ("[HIGH] privilege_escalation", "HIGH", "T1059", "Suspicious command execution via script interpreter", False),
-        ("[MEDIUM] anomalous_traffic", "MEDIUM", "T1048", "Unusual network traffic spike on web server", True),
-        ("[MEDIUM] disk_usage", "MEDIUM", "T1499", "Disk usage exceeded threshold on backup server", False),
-        ("[LOW] config_change", "LOW", "T1053", "Scheduled task configuration modified", False),
-        ("[LOW] service_restart", "LOW", "T1543", "System service restarted outside maintenance window", False),
-        ("[HIGH] credential_dump", "HIGH", "T1003", "Potential credential dumping activity detected", False),
+        (
+            "Попытка перебора пароля",
+            "brute_force",
+            "CRITICAL",
+            "T1110",
+            "Обнаружены множественные неудачные попытки входа по SSH.",
+            "Заблокируйте исходный IP и проверьте журналы аутентификации.",
+            True,
+        ),
+        (
+            "Несанкционированный доступ с использованием учётных данных",
+            "unauthorized_access",
+            "HIGH",
+            "T1078",
+            "Действительные учётные данные использованы из необычного местоположения.",
+            "Проверьте активность пользователя и при необходимости сбросьте пароль.",
+            False,
+        ),
+        (
+            "Повышение привилегий",
+            "privilege_escalation",
+            "HIGH",
+            "T1059",
+            "Подозрительное выполнение команды через интерпретатор скриптов.",
+            "Проверьте запущенные процессы и ограничьте выполнение скриптов.",
+            False,
+        ),
+        (
+            "Аномальный сетевой трафик",
+            "anomalous_traffic",
+            "MEDIUM",
+            "T1048",
+            "Необычный всплеск сетевого трафика на веб-сервере.",
+            "Проанализируйте соединения и проверьте сетевые правила.",
+            True,
+        ),
+        (
+            "Заполнение диска",
+            "disk_usage",
+            "MEDIUM",
+            "T1499",
+            "Использование диска превысило порог на резервном сервере.",
+            "Освободите место на диске и проверьте политики хранения.",
+            False,
+        ),
+        (
+            "Изменение конфигурации",
+            "config_change",
+            "LOW",
+            "T1053",
+            "Конфигурация запланированной задачи была изменена.",
+            "Проверьте изменения в конфигурации и подтвердите их легитимность.",
+            False,
+        ),
+        (
+            "Перезапуск сервиса",
+            "service_restart",
+            "LOW",
+            "T1543",
+            "Системный сервис перезапущен вне окна обслуживания.",
+            "Уточните причину перезапуска и проверьте журналы сервиса.",
+            False,
+        ),
+        (
+            "Дамп учётных данных",
+            "credential_dump",
+            "HIGH",
+            "T1003",
+            "Обнаружена потенциальная попытка дампа учётных данных.",
+            "Изолируйте хост и проверьте доступ к памяти процессов.",
+            False,
+        ),
     ]
 
-    for i, (title, severity, mitre, explanation, llm_fallback) in enumerate(incident_templates):
+    for i, (
+        title,
+        incident_type,
+        severity,
+        mitre,
+        explanation,
+        recommended_action,
+        llm_fallback,
+    ) in enumerate(incident_templates):
         if title not in existing_titles:
             ts = now - timedelta(hours=23 - i * 2)
             incident = Incident(
                 timestamp=ts,
                 title=title,
                 description=explanation,
-                incident_type=title.split("] ")[1] if "] " in title else "unknown",
+                incident_type=incident_type,
                 severity=severity,
                 mitre_technique_id=mitre,
-                recommended_action=f"Investigate {title.lower()} and verify system integrity",
+                recommended_action=recommended_action,
                 explanation=explanation,
                 status="OPEN" if i % 3 != 0 else "ACKNOWLEDGED",
                 raw_event_id=None,
@@ -279,7 +360,9 @@ async def seed_incidents(session, anomalies: list[Anomaly], events: list[Securit
 
 async def main() -> None:
     """Основная функция seed."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s"
+    )
 
     factory = get_session_factory()
     async with factory() as session:

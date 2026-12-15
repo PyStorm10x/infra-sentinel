@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import socket
 
 import psutil
@@ -34,7 +35,7 @@ class MetricsCollector:
         self._session_factory = get_session_factory()
         # Имя хоста записывается в каждую метрику, чтобы данные разных машин
         # не перемешались в одной таблице.
-        self._hostname = socket.gethostname()
+        self._hostname = os.getenv("COLLECTOR_HOST") or socket.gethostname()
         # Последнее показание CPU. Переиспользуется экспортом в Prometheus,
         # чтобы не вызывать psutil.cpu_percent(interval=1) второй раз за цикл:
         # этот вызов блокирует поток на целую секунду.
@@ -56,7 +57,7 @@ class MetricsCollector:
                 metric_name=name,
                 value=value,
                 host=self._hostname,
-                labels=labels or {},
+                labels={**(labels or {}), "source": "collector"},
             )
             session.add(metric)
             await session.commit()

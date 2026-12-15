@@ -15,10 +15,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra_sentinel.api.deps import verify_admin_key
@@ -93,7 +93,71 @@ async def get_metrics(
     return result.scalars().all()
 
 
-@router.get("/latest/{metric_name}", response_model=MetricResponse | None, summary="Последнее значение метрики")
+@router.get("/aggregate", summary="Агрегированные метрики для графиков")
+async def aggregate_metrics(
+    metric_name: str = Query(..., description="Имя метрики"),
+    hours: int = Query(24, ge=1, le=24 * 7, description="Период в часах"),
+    hosts: str | None = Query(None, description="Хосты через запятую"),
+    source: str | None = Query(None, description="Источник: demo | collector"),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Средние значения метрики по временным корзинам для графиков."""
+    if hours <= 1:
+        bucket = "10 seconds"
+    elif hours <= 6:
+        bucket = "1 minute"
+    elif hours <= 24:
+        bucket = "5 minutes"
+    else:
+        bucket = "1 hour"
+
+    where = ["metric_name = :mn", "timestamp > NOW() - :cutoff"]
+    bind_params = [
+        bindparam("mn", value=metric_name),
+        bindparam("cutoff", value=timedelta(hours=hours)),
+    ]
+
+    if source:
+        where.append("labels->>'source' = :src")
+        bind_params.append(bindparam("src", value=source))
+    if hosts:
+        host_list = [h.strip() for h in hosts.split(",") if h.strip()]
+        if host_list:
+            where.append("host IN :hosts")
+            bind_params.append(bindparam("hosts", value=host_list, expanding=True))
+
+    stmt = text(
+        f"""
+        SELECT time_bucket('{bucket}', timestamp) AS bucket,
+               host,
+               AVG(value) AS value,
+               MAX(value) AS max_value,
+               MIN(value) AS min_value
+        FROM metrics
+        WHERE {" AND ".join(where)}
+        GROUP BY bucket, host
+        ORDER BY bucket
+        """
+    ).bindparams(*bind_params)
+
+    rows = (await session.execute(stmt)).all()
+    return [
+        {
+            "bucket": r.bucket.isoformat(),
+            "host": r.host,
+            "value": float(r.value),
+            "max": float(r.max_value),
+            "min": float(r.min_value),
+        }
+        for r in rows
+    ]
+
+
+@router.get(
+    "/latest/{metric_name}",
+    response_model=MetricResponse | None,
+    summary="Последнее значение метрики",
+)
 async def get_latest_metric(
     metric_name: str,
     host: str | None = Query(None),
