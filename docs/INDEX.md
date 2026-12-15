@@ -70,7 +70,7 @@
 | [docs/adr/010-sql-only-schema-no-migrations.md](adr/010-sql-only-schema-no-migrations.md) | SQL-only схема без миграций |
 | [ADR-011](adr/011-frontend-spa.md) | Интерфейс как одностраничное приложение |
 | [ADR-012](adr/012-access-model.md) | Публичное чтение и ключ для записи |
-| [ADR-013](adr/013-nginx-grafana-subpath.md) | Grafana за Nginx по пути `/grafana/` |
+| [ADR-013](adr/013-nginx-grafana-subpath.md) | Grafana за Traefik по пути `/grafana/` |
 
 ---
 

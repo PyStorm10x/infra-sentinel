@@ -44,7 +44,7 @@ py -3.12 -m venv .venv
 | Redis | `redis:6379` | `localhost:6379` |
 | ChromaDB | `chromadb:8000` | `localhost:8001` |
 | Collector, экспорт | `collector:9109/metrics` | `localhost:9109/metrics` |
-| API в Compose | `api:8000` | Через Nginx на порту 80, не через 8000 |
+| API в Compose | `api:8000` | Через Traefik, не напрямую |
 
 [Настройки Python](../infra_sentinel/core/config.py) читают `.env` из рабочего каталога. В Compose `env_file: ../.env` передаёт значения процессу, а `environment` задаёт отдельные переопределения, в том числе `DATABASE_URL` с адресом `db`. Подстановка `${DATABASE_USER}` в самом YAML выполняется Compose до запуска процесса. Это отличные от чтения файла самим Python шаги.
 
@@ -58,7 +58,7 @@ PostgreSQL хранит строки, TimescaleDB расширяет его дл
 
 ## Что именно проверяет каждый адрес
 
-[Внешний Nginx](../deploy/nginx.conf) выбирает получателя по пути. Для страниц запрос дойдёт до [Nginx фронтенда](../frontend/nginx.conf), который раздаёт собранные файлы. `/api/` идёт в FastAPI, `/grafana/` — в Grafana. Для диагностики удобно двигаться от простого запроса к полной цепочке:
+[Traefik (см. deploy/docker-compose.traefik.yml)](../deploy/docker-compose.traefik.yml) выбирает получателя по пути. Для страниц запрос дойдёт до [Nginx фронтенда](../frontend/nginx.conf), который раздаёт собранные файлы. `/api/` идёт в FastAPI, `/grafana/` — в Grafana. Для диагностики удобно двигаться от простого запроса к полной цепочке:
 
 | Адрес | Что должно произойти | Чего это ещё не доказывает |
 |---|---|---|

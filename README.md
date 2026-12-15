@@ -1,6 +1,6 @@
 # 🛡️ Infra-Sentinel
 
-> Infrastructure monitoring and AI-powered security incident analysis, deployable behind Traefik.
+> Мониторинг инфраструктуры и AI-анализ инцидентов безопасности. Разворачивается за существующим Traefik.
 
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
@@ -9,27 +9,30 @@
 
 **Live demo:** https://sentinel.\<domain\>
 
-Infra-Sentinel collects host metrics and security events, detects anomalies with
-Isolation Forest, analyzes incidents with GigaChat and MITRE ATT&CK context,
-notifies on-call engineers via Telegram, and exposes a React SPA, Swagger UI,
-Grafana, Prometheus and Loki behind a single Traefik entrypoint.
+Infra-Sentinel собирает метрики хостов и security-события, находит аномалии через
+Isolation Forest, разбирает инциденты с помощью GigaChat и контекста MITRE ATT&CK,
+уведомляет дежурного через Telegram и отдаёт React SPA, Swagger UI, Grafana,
+Prometheus и Loki через единую точку входа Traefik.
 
-## Table of Contents
+## Оглавление
 
-- [Screenshots](#screenshots)
-- [What it does](#what-it-does)
-- [Architecture](#architecture)
+- [Скриншоты](#скриншоты)
+- [Что умеет](#что-умеет)
+- [Архитектура](#архитектура)
 - [Tech stack](#tech-stack)
-- [Services](#services)
-- [Quick start](#quick-start)
-- [Demo data](#demo-data)
-- [Access model](#access-model)
+- [Сервисы](#сервисы)
+- [Запуск](#запуск)
+  - [A. Локально: инфраструктура в Docker, API и SPA на хосте](#a-локально-инфраструктура-в-docker-api-и-spa-на-хосте)
+  - [B. Локально: полный стек без Traefik](#b-локально-полный-стек-без-traefik)
+  - [C. Сервер: деплой за существующим Traefik](#c-сервер-деплой-за-существующим-traefik)
+- [Демо-данные](#демо-данные)
+- [Модель доступа](#модель-доступа)
 - [Killer features](#killer-features)
-- [Local development](#local-development)
-- [Documentation](#documentation)
-- [License](#license)
+- [Разработка](#разработка)
+- [Документация](#документация)
+- [Лицензия](#лицензия)
 
-## Screenshots
+## Скриншоты
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -37,28 +40,28 @@ Grafana, Prometheus and Loki behind a single Traefik entrypoint.
 
 ![System Health](docs/screenshots/health.png)
 
-> Placeholders are committed as empty files via `docs/screenshots/.gitkeep`.
-> To capture real screenshots, open the deployed SPA at
-> `https://sentinel.<domain>/dashboard`, `/incidents`, and `/health`, take
-> full-page 1440×900 screenshots and save them with the same filenames.
+> Заглушки закоммичены через `docs/screenshots/.gitkeep`. Чтобы заменить их
+> на реальные скриншоты, откройте `https://sentinel.<domain>/dashboard`,
+> `/incidents` и `/health`, снимите full-page 1440×900 и сохраните с теми же
+> именами.
 
-## What it does
+## Что умеет
 
-- **ML anomaly detection** — Isolation Forest flags CPU, memory, disk and
-  network outliers and turns them into anomaly records.
-- **LLM incident analysis** — GigaChat classifies events, explains the risk and
-  recommends a response; graceful fallback keeps incidents flowing when the LLM
-  is unavailable (`llm_fallback=true`).
-- **MITRE ATT&CK mapping** — each incident is linked to an ATT&CK technique and
-  the UI deep-links to `attack.mitre.org`.
-- **Telegram alerting** — HIGH and CRITICAL incidents are pushed to a Telegram
-  chat; delivery is skipped cleanly when the bot is not configured.
-- **RAG search** — ChromaDB stores incident embeddings and MITRE context, powering
-  semantic incident search with an optional GigaChat answer.
-- **Live SSE feed** — new incidents are published through Redis Pub/Sub and
-  streamed to the browser over Server-Sent Events without polling.
+- **ML-детекция аномалий** — Isolation Forest помечает выбросы CPU, памяти,
+  диска и сети и превращает их в записи `Anomaly`.
+- **LLM-анализ инцидентов** — GigaChat классифицирует событие, объясняет риск
+  и рекомендует реакцию. При недоступности LLM инцидент всё равно создаётся
+  с флагом `llm_fallback=true` (graceful degradation).
+- **MITRE ATT&CK** — каждый инцидент привязан к технике и тактике; UI
+  диплинкует на `attack.mitre.org`.
+- **Telegram-алерты** — HIGH и CRITICAL инциденты уходят в чат. Если бот не
+  настроен — доставка корректно пропускается.
+- **RAG-поиск** — ChromaDB хранит embeddings инцидентов и контекст MITRE;
+  работает семантический поиск с опциональным ответом GigaChat.
+- **Live SSE-лента** — новые инциденты публикуются через Redis Pub/Sub и
+  стримятся в браузер через Server-Sent Events, без polling.
 
-## Architecture
+## Архитектура
 
 ```mermaid
 flowchart LR
@@ -90,64 +93,214 @@ flowchart LR
     G --> LO
 ```
 
-All project services stay on the internal `sentinel-net`; only Traefik publishes
-ports. Traefik strips `/api` before forwarding to FastAPI, and Grafana runs with
-`GF_SERVER_SERVE_FROM_SUB_PATH=true` for `/grafana/`.
+Все сервисы проекта сидят на внутренней сети `sentinel-net`; порты публикует
+только Traefik. Traefik срезает `/api` перед проксированием в FastAPI;
+Grafana работает с `GF_SERVER_SERVE_FROM_SUB_PATH=true` под `/grafana/`.
 
 ## Tech stack
 
-| Layer | Technology | Purpose |
+| Слой | Технология | Назначение |
 |---|---|---|
-| Backend | FastAPI, SQLAlchemy 2 async, Pydantic v2 | REST API, SSE, validation |
-| Database | PostgreSQL + TimescaleDB | Metrics, events, incidents |
-| Cache / bus | Redis 7 | Pub/Sub for live incidents and events |
-| AI | GigaChat API | Incident analysis and embeddings |
-| ML | scikit-learn (Isolation Forest) | Anomaly detection |
-| Vector store | ChromaDB | MITRE RAG and semantic search |
-| Frontend | React 19, Vite, TypeScript, TanStack Query | SPA dashboard |
-| Charts | Recharts | CPU/memory/severity/event charts |
-| Observability | Prometheus, Loki, Promtail, Grafana | Metrics and logs |
-| Edge | Traefik (external network) | TLS, routing, single entrypoint |
-| Containers | Docker Compose | Local and server deployment |
+| Backend | FastAPI, SQLAlchemy 2 async, Pydantic v2 | REST API, SSE, валидация |
+| База | PostgreSQL + TimescaleDB | Метрики, события, инциденты |
+| Кэш / шина | Redis 7 | Pub/Sub для live-инцидентов и событий |
+| AI | GigaChat API | Анализ инцидентов и embeddings |
+| ML | scikit-learn (Isolation Forest) | Детекция аномалий |
+| Vector store | ChromaDB | MITRE RAG и семантический поиск |
+| Frontend | React 19, Vite, TypeScript, TanStack Query | SPA-дашборд |
+| Графики | Recharts | CPU / memory / severity / events |
+| Наблюдаемость | Prometheus, Loki, Promtail, Grafana | Метрики и логи |
+| Edge | Traefik (external network) | TLS, маршрутизация, единая точка входа |
+| Контейнеры | Docker Compose | Локальный и серверный деплой |
 
-## Services
+## Сервисы
 
-| Service | Internal port | Exposure |
+| Сервис | Внутренний порт | Публикация |
 |---|---|---|
 | frontend | 80 | via Traefik `/` |
 | api | 8000 | via Traefik `/api`, `/docs`, `/health`, `/metrics` |
 | grafana | 3000 | via Traefik `/grafana/` |
-| collector | 9109 | internal Prometheus scrape |
-| node-exporter | 9100 | internal Prometheus scrape |
-| prometheus | 9090 | internal |
-| loki | 3100 | internal |
-| chromadb | 8000 | internal |
-| postgres | 5432 | internal |
-| redis | 6379 | internal |
-| pgadmin | 80 | debug profile only (`--profile debug`) |
+| collector | 9109 | внутренний scrape Prometheus |
+| node-exporter | 9100 | внутренний scrape Prometheus |
+| prometheus | 9090 | внутренний |
+| loki | 3100 | внутренний |
+| chromadb | 8000 | внутренний |
+| postgres | 5432 | внутренний |
+| redis | 6379 | внутренний |
+| pgadmin | 80 | только профиль `--profile debug` |
 
-## Quick start
+## Запуск
 
-Prerequisites: Docker Engine with Compose v2, an existing Traefik instance on a
-Docker network (default name `traefik`) and a DNS record pointing your domain to
-the server.
+Есть три сценария. Выбирайте по задаче — они независимы.
+
+### A. Локально: инфраструктура в Docker, API и SPA на хосте
+
+Подходит, когда вы **меняете код** (`infra_sentinel/*.py` или `frontend/src/*`):
+инфраструктура крутится в контейнерах, API и Vite запускаются на хосте для
+hot-reload.
+
+**Что нужно:** Docker Engine с Compose v2, Python 3.11+, Node.js 20+.
 
 ```bash
 git clone <repo-url>
 cd infra-sentinel
 
-# 1. Configure the deployment (secrets must be changed in production)
+# 1. Поднять только хранилища (БД, Redis, ChromaDB).
+docker compose -f deploy/docker-compose.yml up -d db redis chromadb
+
+# 2. Поставить Python-зависимости в venv и запустить API локально.
+python -m venv .venv
+source .venv/bin/activate          # Windows: .\.venv\Scripts\activate
+pip install -e ".[dev]"
+export DATABASE_URL="postgresql+asyncpg://sentinel:sentinel_pass@localhost:5432/sentinel"
+export REDIS_URL="redis://localhost:6379/0"
+export CHROMA_HOST=localhost CHROMA_PORT=8000
+uvicorn infra_sentinel.api.main:app --reload --port 8000
+#    API:     http://localhost:8000/docs
+#    health:  http://localhost:8000/health
+
+# 3. В новом терминале — фронтенд (hot-reload).
+cd frontend
+npm install
+npm run dev
+#    SPA:     http://localhost:5173
+#    Vite проксирует /api → http://localhost:8000 (см. vite.config.ts).
+```
+
+> **Почему нужен `DATABASE_URL` с `localhost`, а не `db`?** Внутри
+> compose-сети имя `db` резолвится только между контейнерами. С хоста
+> используйте `localhost:5432`. Значение `db` из `.env` не подойдёт.
+
+На чистой базе списки инцидентов и метрик будут пустыми — это нормально.
+Наполните их демо-данными: `python -m scripts.seed_demo` (см. раздел
+[Демо-данные](#демо-данные)).
+
+### B. Локально: полный стек без Traefik
+
+Подходит, когда вы **проверяете всё вместе** — маршрутизацию, Grafana,
+Promtail, интеграцию сервисов — но не хотите трогать Traefik.
+
+**Что нужно:** Docker Engine с Compose v2.
+
+```bash
+git clone <repo-url>
+cd infra-sentinel
+
+# 1. Заполнить env (можно взять дефолты — они рабочие для local).
+cp deploy/.env.example deploy/.env
+
+# 2. Поднять всё, КРОМЕ traefik-override (без внешней сети и TLS).
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+
+# 3. Проверить, что поднялось.
+docker compose -f deploy/docker-compose.yml ps
+```
+
+Напрямую сервисы на хост **не публикуются** — так задумано (ADR-013).
+Есть два способа достучаться:
+
+**Способ 1 — SSH-туннель (без правок compose):**
+
+```bash
+# API
+ssh -L 8000:api:8000 user@localhost  # нет, локально проще так:
+docker compose -f deploy/docker-compose.yml exec api \
+  python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/health').read())"
+
+# Frontend — пробросить порт временно:
+docker compose -f deploy/docker-compose.yml port frontend 80   # покажет 0.0.0.0:xxxxx если был expose→ports
+```
+
+**Способ 2 — локальный override-файл `deploy/docker-compose.local.yml`:**
+
+```yaml
+# Временно, только для локальной отладки. НЕ коммитить в prod-ветку.
+services:
+  frontend:
+    ports: ["8080:80"]
+  api:
+    ports: ["8000:8000"]
+  grafana:
+    ports: ["3000:3000"]
+```
+
+```bash
+docker compose -f deploy/docker-compose.yml \
+               -f deploy/docker-compose.local.yml up -d --build
+# SPA:     http://localhost:8080
+# Swagger: http://localhost:8000/docs
+# Grafana: http://localhost:3000   (пароль — GRAFANA_ADMIN_PASSWORD из .env)
+```
+
+**Остановка без потери данных:** `docker compose -f deploy/docker-compose.yml down`
+(без `-v` — иначе удалятся тома).
+
+### C. Сервер: деплой за существующим Traefik
+
+Подходит, когда вы **выкладываете работающий сайт** на домен.
+
+**Что нужно:**
+- Linux-сервер с Docker Engine и Compose v2.
+- **Уже работающий Traefik** в Docker-сети (обычно называется `traefik`),
+  с настроенным entrypoint (обычно `websecure`) и certresolver'ом (обычно `le`).
+- DNS-запись `A`/`AAAA`, указывающая `sentinel.<domain>` на этот сервер.
+
+```bash
+git clone <repo-url>
+cd infra-sentinel
+
+# 1. Заполнить окружение. Секреты ОБЯЗАТЕЛЬНО сменить.
 cp deploy/.env.example deploy/.env
 $EDITOR deploy/.env
+```
 
-# 2. Deploy behind Traefik
+Минимум, что нужно указать в `deploy/.env`:
+
+| Переменная | Пример | Зачем |
+|---|---|---|
+| `SENTINEL_DOMAIN` | `sentinel.example.com` | Host-правило Traefik |
+| `TRAEFIK_NETWORK` | `traefik` | Docker-сеть, в которой живёт Traefik |
+| `TRAEFIK_ENTRYPOINT` | `websecure` | entrypoint для HTTPS |
+| `TRAEFIK_CERTRESOLVER` | `le` | имя certresolver'а в Traefik static-config |
+| `ADMIN_API_KEY` | `случайная-строка-32+-символов` | `X-API-Key` на мутации |
+| `SECRET_KEY` | `другая-случайная-строка` | подпись |
+| `GRAFANA_ADMIN_USER` | `admin` | логин в Grafana |
+| `GRAFANA_ADMIN_PASSWORD` | `надёжный-пароль` | пароль в Grafana |
+
+Опционально:
+
+| Переменная | По умолчанию | Что даёт |
+|---|---|---|
+| `GIGACHAT_AUTH_KEY` | (пусто) | включает LLM-анализ; без него инциденты идут с `llm_fallback=true` |
+| `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` | (пусто) | уведомления HIGH/CRITICAL в Telegram |
+| `DEMO_MODE` | `false` | `true` включает кнопку «Симулировать инцидент» и demo-баннер |
+
+Если не знаете значения `TRAEFIK_*` — подсказка:
+
+```bash
+docker network ls | grep -i traefik              # → TRAEFIK_NETWORK
+docker inspect <traefik-container> | grep -A5 entryPoints
+# или откройте static-config Traefik (обычно /etc/traefik/traefik.yml)
+#   entryPoints: websecure:    → TRAEFIK_ENTRYPOINT=websecure
+#   certificatesResolvers: le: → TRAEFIK_CERTRESOLVER=le
+```
+
+Дальше — одна команда:
+
+```bash
 chmod +x deploy/deploy.sh
 ./deploy/deploy.sh
 ```
 
-`deploy/deploy.sh` validates `deploy/.env` and the Traefik network, starts the
-stack with the Traefik override, waits for `https://$SENTINEL_DOMAIN/health`,
-and prints the SPA, Swagger and Grafana URLs.
+Что делает скрипт:
+
+1. Валидирует `deploy/.env` (`SENTINEL_DOMAIN` задан, файл существует).
+2. Проверяет, что Docker-сеть `$TRAEFIK_NETWORK` существует.
+3. `docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build`.
+4. В retry-loop до 90 секунд ждёт `https://$SENTINEL_DOMAIN/health`.
+5. Печатает ссылки: SPA, Swagger, Grafana.
+
+Если всё зелёное:
 
 ```text
 https://sentinel.<domain>/          React SPA
@@ -155,29 +308,67 @@ https://sentinel.<domain>/docs      Swagger UI
 https://sentinel.<domain>/grafana/  Grafana
 ```
 
-## Demo data
-
-Load 24 hours of synthetic metrics, security events, anomalies and incidents,
-then index incidents in ChromaDB:
+**Первый деплой с демо-данными** (для портфолио / показа):
 
 ```bash
 ./deploy/deploy.sh --seed
-# or, with the stack already running:
-docker compose -f deploy/docker-compose.yml --profile demo exec api \
-  python -m scripts.seed_demo
 ```
 
-The seed is idempotent and uses the ORM only; the Chroma indexing script is
-`scripts/index_incidents.py`.
+Флаг `--seed` дополнительно запускает `scripts/seed_demo.py` (24 часа
+синтетических метрик, 25 security-событий, 8 инцидентов) и
+`scripts/index_incidents.py` (загрузка эмбеддингов в ChromaDB для RAG-поиска).
 
-## Access model
+**Повторный деплой / обновление кода:**
 
-Public reads are open; mutations require `X-API-Key` (see
-[ADR-012](docs/adr/012-access-model.md)).
+```bash
+git pull
+./deploy/deploy.sh --seed    # или без --seed, если данные уже есть
+```
 
-| Method | Endpoints | API key |
+**Остановка:**
+
+```bash
+docker compose -f deploy/docker-compose.yml \
+               -f deploy/docker-compose.traefik.yml down
+# без -v: тома с данными сохранятся
+```
+
+#### Диагностика при проблемах
+
+| Симптом | Что проверить |
+|---|---|
+| `Traefik network 'traefik' not found` | `docker network ls` — задайте реальное имя в `TRAEFIK_NETWORK` |
+| `Health check failed after 90s` | `docker compose -f deploy/docker-compose.yml logs --tail 100 api` |
+| Сайт открывается, но `/api/` даёт 404 | `docker inspect infra-sentinel-frontend \| grep traefik.http.routers` — лейблы на месте? Traefik видит контейнер (`docker logs traefik \| tail`) |
+| `/api/` даёт 502 | Traefik не может достучаться до `api:8000`; проверьте, что контейнер `frontend` и `api` в одной сети `sentinel-net`, и что оба подключены к `traefik` (только `frontend` и `grafana` — это ОК) |
+| Grafana редиректит в цикл | `GF_SERVER_SERVE_FROM_SUB_PATH=true` в compose + Traefik **не** должен делать `stripPrefix=/grafana`. Проверьте `deploy/docker-compose.traefik.yml`: у `sentinel-grafana` нет middleware |
+| SSE не обновляет ленту | В `deploy/docker-compose.traefik.yml` у роутера `sentinel-api` не должно быть `compress` или `buffering` — только `stripPrefix` |
+
+## Демо-данные
+
+Загрузить 24 часа синтетических метрик, security-событий, аномалий и
+инцидентов, затем проиндексировать их в ChromaDB:
+
+```bash
+./deploy/deploy.sh --seed
+# или, если стек уже поднят:
+docker compose -f deploy/docker-compose.yml --profile demo exec api \
+  python -m scripts.seed_demo
+docker compose -f deploy/docker-compose.yml --profile demo exec api \
+  python -m scripts.index_incidents
+```
+
+Сид идемпотентен (проверка по `timestamp + metric_name + host`) и работает
+только через ORM, без сырого SQL.
+
+## Модель доступа
+
+Публичное чтение открыто, мутации требуют `X-API-Key`
+(см. [ADR-012](docs/adr/012-access-model.md)).
+
+| Метод | Эндпоинты | API-ключ |
 |---|---|---|
-| GET | `/health`, `/api/v1/status`, `/api/v1/metrics`, `/api/v1/anomalies`, `/api/v1/security/events`, `/api/v1/incidents`, `/api/v1/incidents/{id}`, `/api/v1/incidents/{id}/comments`, `/api/v1/incidents/export.csv`, `/api/v1/incidents/stream` | no |
+| GET | `/health`, `/api/v1/status`, `/api/v1/metrics`, `/api/v1/anomalies`, `/api/v1/security/events`, `/api/v1/incidents`, `/api/v1/incidents/{id}`, `/api/v1/incidents/{id}/comments`, `/api/v1/incidents/export.csv`, `/api/v1/incidents/stream` | нет |
 | POST | `/api/v1/metrics`, `/api/v1/incidents/{id}/acknowledge`, `/api/v1/incidents/{id}/false-positive`, `/api/v1/incidents/bulk-acknowledge`, `/api/v1/incidents/{id}/comments`, `/api/v1/incidents/simulate`, `/api/v1/incidents/search` | `X-API-Key` |
 
 ```bash
@@ -190,22 +381,22 @@ curl -X POST \
 
 ## Killer features
 
-1. `GET /api/v1/status` — health of DB, Redis, ChromaDB, LLM, Telegram and data
-   freshness for the `/health` page.
-2. `GET /api/v1/incidents/stream` — SSE stream backed by Redis Pub/Sub
+1. `GET /api/v1/status` — статус БД, Redis, ChromaDB, LLM, Telegram и
+   свежесть данных для страницы `/health`.
+2. `GET /api/v1/incidents/stream` — SSE-поток на Redis Pub/Sub
    (`sentinel.incidents.new`).
-3. `POST /api/v1/incidents/{id}/false-positive` — mark an incident as a false
-   positive with acknowledgement metadata.
-4. `POST /api/v1/incidents/bulk-acknowledge` — acknowledge selected incidents.
-5. `POST/GET /api/v1/incidents/{id}/comments` — incident comment thread.
-6. `POST /api/v1/incidents/simulate` — generate a synthetic event and CPU spike
-   so the analyzer creates an incident within seconds.
-7. `GET /api/v1/incidents/export.csv` — streaming CSV export with the same
-   filters as the incidents list.
-8. `POST /api/v1/incidents/search` — semantic search over incidents with
-   ChromaDB and an optional GigaChat answer.
+3. `POST /api/v1/incidents/{id}/false-positive` — пометить ложное срабатывание
+   с метаданными подтверждения.
+4. `POST /api/v1/incidents/bulk-acknowledge` — массовое подтверждение.
+5. `POST/GET /api/v1/incidents/{id}/comments` — тред комментариев к инциденту.
+6. `POST /api/v1/incidents/simulate` — создать синтетическое событие и
+   всплеск CPU, чтобы analyzer через несколько секунд сделал инцидент.
+7. `GET /api/v1/incidents/export.csv` — потоковый CSV с теми же фильтрами,
+   что у списка инцидентов.
+8. `POST /api/v1/incidents/search` — семантический поиск по инцидентам через
+   ChromaDB + опциональный ответ GigaChat.
 
-## Local development
+## Разработка
 
 ```bash
 pip install -e ".[dev]"
@@ -219,19 +410,20 @@ npm install
 npm run dev
 ```
 
-See [frontend/README.md](frontend/README.md) for the SPA setup, theme tokens and
-API-key gate details.
+Подробнее о SPA, токенах темы и гейте API-ключа — в
+[frontend/README.md](frontend/README.md).
 
-## Documentation
+## Документация
 
-- [Getting started](docs/getting-started.md)
-- [Architecture overview](docs/architecture/overview.md)
-- [Data model](docs/data-model.md)
+- [Быстрый старт](docs/getting-started.md)
+- [Обзор архитектуры](docs/architecture/overview.md)
+- [Модель данных](docs/data-model.md)
 - [API reference](docs/api/api-reference.md)
-- [Features](docs/features.md)
-- [ADR index](docs/adr/README.md)
-- [Developer docs index](docs/INDEX.md)
+- [Killer features](docs/features.md)
+- [Индекс ADR](docs/adr/README.md)
+- [Индекс документации для разработчика](docs/INDEX.md)
+- [Audit report](docs/audit-report.md)
 
-## License
+## Лицензия
 
 [MIT](LICENSE)
