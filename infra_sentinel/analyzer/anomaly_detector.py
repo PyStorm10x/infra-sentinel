@@ -201,6 +201,7 @@ class AnomalyDetector:
             anomaly = Anomaly(
                 metric_name=metric_name,
                 value=feature_map.get(metric_name, 0),
+                host=latest_by_metric[metric_name].host,
                 # TODO: считать ожидаемое значение как среднее из обучающей
                 # выборки, а не писать константу. Сейчас поле не используется
                 # при разборе инцидента.

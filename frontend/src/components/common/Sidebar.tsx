@@ -53,7 +53,7 @@ export function Sidebar({
           </li>
         ))}
       </ul>
-      <div className={styles.sidebarFooter}>SOC · Infra-Sentinel v0.1</div>
+      <div className={styles.sidebarFooter}>SOC · Infra-Sentinel v1.0</div>
     </nav>
   )
 }

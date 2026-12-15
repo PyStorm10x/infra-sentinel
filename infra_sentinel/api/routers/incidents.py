@@ -352,7 +352,7 @@ async def simulate_incident(
         user="admin",
         raw_log=f"Simulated failed password for admin from 203.0.113.99 at {now.isoformat()}",
         severity="HIGH",
-        host="web-01",
+        host="simulated",
     )
     session.add(event)
     await session.flush()
@@ -360,7 +360,7 @@ async def simulate_incident(
         timestamp=now,
         metric_name="cpu.percent",
         value=98.0,
-        host="web-01",
+        host="simulated",
         labels={"simulated": True},
     )
     session.add(metric)

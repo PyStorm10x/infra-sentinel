@@ -1,7 +1,7 @@
 // Плоский словарь строк. Технические термины/разделы — EN, действия и подсказки — RU.
 export const S = {
   appTitle: 'Infra-Sentinel',
-  appSubtitle: 'SOC-мониторинг инфраструктуры',
+  appSubtitle: 'SOC-мониторинг инфраструктуры с AI-анализом инцидентов',
 
   navDashboard: 'Dashboard',
   navIncidents: 'Incidents',
@@ -125,7 +125,7 @@ export const S = {
   aboutDocs: 'Swagger /docs',
   aboutGrafana: 'Grafana /grafana/',
   aboutDescription:
-    'Infra-Sentinel собирает метрики и события безопасности, находит аномалии, разбирает инциденты с помощью LLM и MITRE ATT&CK, отправляет алерты в Telegram и поддерживает RAG-поиск.',
+    'Infra-Sentinel — SOC-мониторинг инфраструктуры с AI-анализом инцидентов. Сбор метрик и событий безопасности, детектирование аномалий, разбор инцидентов средствами LLM в соответствии с MITRE ATT&CK, алертинг в Telegram, RAG-поиск по базе знаний. FastAPI + React + TimescaleDB + Redis + ChromaDB, полностью контейнеризовано, CI/CD.',
 
   filterSeverity: 'Severity',
   filterStatus: 'Status',
