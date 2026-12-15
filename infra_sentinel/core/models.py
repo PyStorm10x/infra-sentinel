@@ -146,8 +146,37 @@ class Incident(Base):
     llm_fallback = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
-    raw_event = relationship("SecurityEvent", back_populates="incidents")
-    anomaly = relationship("Anomaly", back_populates="incidents")
+    raw_event = relationship("SecurityEvent", back_populates="incidents", lazy="selectin")
+    anomaly = relationship("Anomaly", back_populates="incidents", lazy="selectin")
+    comments = relationship(
+        "IncidentComment",
+        back_populates="incident",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+    @property
+    def host(self) -> str | None:
+        """Хост инцидента, выведенный из связанного события или аномалии."""
+        if self.raw_event is not None:
+            return self.raw_event.host
+        if self.anomaly is not None:
+            return self.anomaly.host
+        return None
+
+
+class IncidentComment(Base):
+    """Комментарий к инциденту (Phase 4.5)."""
+
+    __tablename__ = "incident_comments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    incident_id = Column(Integer, ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False)
+    author = Column(String(128), nullable=False, default="web-ui")
+    text = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
+
+    incident = relationship("Incident", back_populates="comments")
 
 
 class MitreTechnique(Base):

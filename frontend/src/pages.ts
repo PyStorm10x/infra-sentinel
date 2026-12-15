@@ -1,24 +1,2 @@
-/**
- * Список страниц интерфейса.
- *
- * Вынесено в отдельный файл намеренно: если экспортировать эту константу
- * из App.tsx, рядом с компонентом появится не-компонентный экспорт, и Vite
- * перестанет применять hot reload к App.tsx — каждая правка будет вызывать
- * полную перезагрузку страницы вместо точечного обновления.
- *
- * Единый источник для двух мест: маршрутов в App.tsx и бокового меню
- * в Sidebar.tsx. Добавить страницу — правка одного элемента здесь.
- */
-export interface PageDescriptor {
-  /** Подпись в боковом меню. */
-  name: string
-  /** Путь маршрута. */
-  path: string
-}
-
-export const PAGES: PageDescriptor[] = [
-  { name: 'Дашборд', path: '/' },
-  { name: 'Метрики', path: '/metrics' },
-  { name: 'События безопасности', path: '/security' },
-  { name: 'Инциденты', path: '/incidents' },
-]
+export type { PageDescriptor } from './components/common/Sidebar'
+export { PAGES } from './components/common/Sidebar'

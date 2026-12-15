@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -35,8 +36,9 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra_sentinel.api.schemas import LLMAnalysisResult
+from infra_sentinel.api.schemas import IncidentResponse, LLMAnalysisResult
 from infra_sentinel.collector import metrics_export as exp
+from infra_sentinel.common.redis_bus import EVENTS_CHANNEL, INCIDENTS_CHANNEL, publish_json
 from infra_sentinel.core.config import Settings
 from infra_sentinel.core.database import get_session_factory
 from infra_sentinel.core.models import Anomaly, Incident, SecurityEvent
@@ -145,6 +147,7 @@ class LLMIncidentAgent:
         # всё равно не заработает.
         self._chroma_client = None
         self._rag_initialized = False
+        self._wakeup = asyncio.Event()
 
     # ─── RAG / ChromaDB ───
 
@@ -450,6 +453,11 @@ Rules:
             incident.severity,
         )
         self._emit_incident_log(incident)
+        try:
+            payload = IncidentResponse.model_validate(incident).model_dump(mode="json")
+            await publish_json(self.settings, INCIDENTS_CHANNEL, payload)
+        except Exception:
+            logger.exception("Failed to publish incident to Redis Pub/Sub")
         return incident
 
     @staticmethod
@@ -579,6 +587,29 @@ Rules:
 
     # ─── Основной цикл ───
 
+    async def _listen_for_events(self) -> None:
+        """Будить основной цикл при появлении нового события в Redis Pub/Sub."""
+        try:
+            import redis.asyncio as aioredis
+
+            client = aioredis.from_url(self.settings.redis.url, decode_responses=True)
+            pubsub = client.pubsub()
+            await pubsub.subscribe(EVENTS_CHANNEL)
+            try:
+                async for message in pubsub.listen():
+                    if message.get("type") == "message":
+                        self._wakeup.set()
+            finally:
+                with contextlib.suppress(Exception):
+                    await pubsub.unsubscribe(EVENTS_CHANNEL)
+                with contextlib.suppress(Exception):
+                    await pubsub.close()
+                await client.aclose()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Event listener failed")
+
     async def run(self) -> None:
         """Основной цикл агента: обрабатывать новые необработанные записи.
 
@@ -587,6 +618,7 @@ Rules:
         """
         self._running = True
         logger.info("LLMIncidentAgent started")
+        listener = asyncio.create_task(self._listen_for_events())
 
         while self._running:
             try:
@@ -649,7 +681,12 @@ Rules:
 
             # Проверка раз в минуту: реже — инциденты копятся, чаще —
             # создавалась бы нагрузка на GigaChat без новых данных.
-            await asyncio.sleep(60)
+            # Публикация в Redis (simulate) будит цикл раньше таймаута.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wakeup.wait(), timeout=60)
+            self._wakeup.clear()
+
+        listener.cancel()
 
     def stop(self) -> None:
         """Остановить агента. Цикл завершится на следующей итерации."""

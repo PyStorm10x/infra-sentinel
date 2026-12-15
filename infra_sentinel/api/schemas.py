@@ -127,6 +127,9 @@ class IncidentResponse(BaseModel):
     acknowledged_at: datetime | None
     acknowledged_by: str | None
     llm_fallback: bool
+    raw_event_id: int | None = None
+    anomaly_id: int | None = None
+    host: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -144,6 +147,46 @@ class IncidentAcknowledge(BaseModel):
     """Тело запроса на принятие инцидента к сведению (acknowledge)."""
 
     acknowledged_by: str = "api"
+
+
+class BulkAcknowledge(BaseModel):
+    """Тело запроса массового подтверждения инцидентов."""
+
+    ids: list[int]
+    acknowledged_by: str = "web-ui"
+
+
+class IncidentCommentCreate(BaseModel):
+    """Тело запроса на добавление комментария к инциденту."""
+
+    author: str | None = None
+    text: str
+
+
+class IncidentCommentResponse(BaseModel):
+    """Комментарий к инциденту в ответе API."""
+
+    id: int
+    incident_id: int
+    author: str
+    text: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class SemanticSearchRequest(BaseModel):
+    """Запрос семантического поиска по инцидентам."""
+
+    q: str
+
+
+class SemanticSearchResponse(BaseModel):
+    """Ответ семантического поиска: ответ LLM и похожие инциденты."""
+
+    query: str
+    answer: str | None
+    results: list[IncidentResponse]
 
 
 # ─── Результат разбора нейросети (внутреннее использование) ───

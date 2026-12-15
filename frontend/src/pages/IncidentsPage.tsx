@@ -1,237 +1,446 @@
-import { useState } from 'react';
-import axios from 'axios';
-import type { CSSProperties } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type Incident, type Severity } from '../services/api'
-import { ApiKeyGate } from '../components/ApiKeyGate'
-import { Spinner } from '../components/common'
+import axios from 'axios'
+import { S } from '../i18n/strings'
+import { formatDate } from '../lib/format'
+import { api, API_BASE, isDemoMode } from '../services/api'
+import type { Incident, SemanticSearchResponse, Severity } from '../services/api'
+import { useIncidentStream } from '../hooks/useIncidentStream'
+import {
+  ApiKeyGate,
+  Card,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  SeverityBadge,
+  StatusBadge,
+  Toast,
+} from '../components/ui'
+import type { Column } from '../components/ui'
+import styles from '../styles/app.module.css'
 
-type SeverityFilter = 'ALL' | Severity
-type StatusFilter = 'ALL' | 'OPEN' | 'ACKNOWLEDGED'
+const SEVERITIES: Severity[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+const STATUSES = ['OPEN', 'ACKNOWLEDGED', 'FALSE_POSITIVE'] as const
 
-/**
- * Страница инцидентов: список с фильтрами и действием «принять к сведению».
- *
- * Отличие от Django: здесь данные тянутся не через шаблон, а из хука useQuery,
- * который сам кэширует ответ и перезапрашивает по таймеру. Фильтры передаются
- * в queryKey — при их изменении React Query считает это другим запросом
- * и подтягивает новые данные автоматически.
- *
- * Чтение (GET) публичное — таблица грузится без ключа. Ключ нужен только
- * для acknowledge: при 401 показываем форму ввода (ApiKeyGate).
- */
 export function IncidentsPage() {
-  const [severity, setSeverity] = useState<SeverityFilter>('ALL')
-  const [status, setStatus] = useState<StatusFilter>('ALL')
-  const [showKeyForm, setShowKeyForm] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const [selected, setSelected] = useState<Set<string | number>>(new Set())
+  const [toast, setToast] = useState('')
+  const [keyGate, setKeyGate] = useState(false)
+  const [semanticQuery, setSemanticQuery] = useState('')
+  const [semanticResult, setSemanticResult] = useState<SemanticSearchResponse | null>(null)
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
 
-  const {
-    data: incidents,
-    isLoading,
-    isError,
-    error,
-  } = useQuery({
-    queryKey: ['incidents', severity, status],
-    queryFn: async () => {
-      const params: Record<string, string> = { limit: '50' }
-      if (severity !== 'ALL') params.severity = severity
-      if (status !== 'ALL') params.status = status
-      // response.data, а не response: axios возвращает объект-обёртку
-      // со статусом и заголовками, а сами данные лежат в поле data.
-      const response = await api.get<Incident[]>('/incidents', { params })
-      return response.data
-    },
+  const severities = params.getAll('severity')
+  const statuses = params.getAll('status')
+  const host = params.get('host') ?? ''
+  const llm = params.get('llm') ?? 'any'
+  const q = params.get('q') ?? ''
+  const tab = params.get('tab') === 'semantic' ? 'semantic' : 'list'
+
+  const updateParams = (mutate: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(params)
+    mutate(next)
+    setParams(next, { replace: true })
+  }
+
+  const toggleMulti = (key: string, value: string) => {
+    updateParams((next) => {
+      const current = next.getAll(key)
+      next.delete(key)
+      const updated = current.includes(value)
+        ? current.filter((v) => v !== value)
+        : [...current, value]
+      updated.forEach((v) => next.append(key, v))
+    })
+  }
+
+  const incidentsQ = useQuery({
+    queryKey: ['incidents'],
+    queryFn: async () => (await api.get<Incident[]>('/incidents', { params: { limit: 1000 } })).data,
     refetchInterval: 30000,
   })
 
-  // Мутация — это запрос, который меняет данные, в отличие от query (только чтение).
-  const { mutate: acknowledge, isPending: isAcknowledging } = useMutation({
-    mutationFn: async (incidentId: number) => {
-      await api.post(`/incidents/${incidentId}/acknowledge`, {
-        acknowledged_by: 'web-ui',
-      })
-    },
-    onSuccess: () => {
-      // Инвалидация кэша: React Query помечает все запросы с префиксом
-      // 'incidents' устаревшими и сам перезапрашивает открытые списки.
-      // Отдельный refetch здесь не нужен.
-      void queryClient.invalidateQueries({ queryKey: ['incidents'] })
-    },
-    onError: (err) => {
-      // 401: ключа нет или он неверный. Response-интерцептор уже почистил
-      // localStorage — остаётся показать форму ввода.
-      if (axios.isAxiosError(err) && err.response?.status === 401) {
-        setShowKeyForm(true)
-      }
-    },
+  useIncidentStream(() => {
+    void queryClient.invalidateQueries({ queryKey: ['incidents'] })
   })
 
-  if (isLoading) {
-    return <Spinner label="Загрузка инцидентов..." />
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(''), 3500)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  const handleAuthError = (err: unknown) => {
+    if (axios.isAxiosError(err) && err.response?.status === 401) setKeyGate(true)
   }
 
-  if (isError) {
+  const simulate = useMutation({
+    mutationFn: async () => api.post('/incidents/simulate', {}),
+    onSuccess: () => {
+      setToast(S.toastSimulated)
+      void queryClient.invalidateQueries({ queryKey: ['incidents'] })
+    },
+    onError: handleAuthError,
+  })
+
+  const bulkAck = useMutation({
+    mutationFn: async (ids: number[]) =>
+      api.post('/incidents/bulk-acknowledge', { ids, acknowledged_by: 'web-ui' }),
+    onSuccess: () => {
+      setToast(S.toastBulk)
+      setSelected(new Set())
+      void queryClient.invalidateQueries({ queryKey: ['incidents'] })
+    },
+    onError: handleAuthError,
+  })
+
+  const semanticSearch = useMutation({
+    mutationFn: async (query: string) =>
+      (await api.post<SemanticSearchResponse>('/incidents/search', { q: query })).data,
+    onSuccess: (data) => setSemanticResult(data),
+  })
+
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    return (incidentsQ.data ?? []).filter((inc) => {
+      if (severities.length > 0 && !severities.includes(inc.severity)) return false
+      if (statuses.length > 0 && !statuses.includes(inc.status)) return false
+      if (host && !(inc.host ?? '').toLowerCase().includes(host.toLowerCase())) return false
+      if (llm === 'true' && !inc.llm_fallback) return false
+      if (llm === 'false' && inc.llm_fallback) return false
+      if (needle) {
+        const text = `${inc.title} ${inc.description ?? ''}`.toLowerCase()
+        if (!text.includes(needle)) return false
+      }
+      return true
+    })
+  }, [incidentsQ.data, severities, statuses, host, llm, q])
+
+  const exportUrl = useMemo(() => {
+    const p = new URLSearchParams()
+    severities.forEach((s) => p.append('severity', s))
+    statuses.forEach((s) => p.append('status', s))
+    if (host) p.set('host', host)
+    if (llm !== 'any') p.set('llm_fallback', llm)
+    if (q) p.set('q', q)
+    const qs = p.toString()
+    return `${API_BASE}/incidents/export.csv${qs ? `?${qs}` : ''}`
+  }, [severities, statuses, host, llm, q])
+
+  const columns: Column<Incident>[] = [
+    { key: 'id', header: S.colId, render: (i) => <span className={styles.mono}>#{i.id}</span>, sortValue: (i) => i.id },
+    { key: 'time', header: S.colTime, render: (i) => formatDate(i.timestamp), sortValue: (i) => i.timestamp },
+    { key: 'title', header: S.colTitle, render: (i) => i.title },
+    { key: 'severity', header: S.colSeverity, render: (i) => <SeverityBadge severity={i.severity} />, sortValue: (i) => i.severity },
+    { key: 'status', header: S.colStatus, render: (i) => <StatusBadge status={i.status} />, sortValue: (i) => i.status },
+    { key: 'mitre', header: S.colMitre, render: (i) => i.mitre_technique_id ?? '—' },
+    {
+      key: 'llm',
+      header: S.colLlm,
+      render: (i) =>
+        i.llm_fallback ? (
+          <span title={S.llmFallbackBadge} style={{ color: 'var(--warn)' }}>
+            ⚠
+          </span>
+        ) : (
+          <span title="LLM" style={{ color: 'var(--ok)' }}>
+            ✓
+          </span>
+        ),
+      sortValue: (i) => (i.llm_fallback ? 1 : 0),
+    },
+    {
+      key: 'actions',
+      header: S.colActions,
+      render: (i) =>
+        i.status === 'OPEN' ? (
+          <button
+            type="button"
+            className={styles.button}
+            onClick={(e) => {
+              e.stopPropagation()
+              void api
+                .post(`/incidents/${i.id}/acknowledge`, { acknowledged_by: 'web-ui' })
+                .then(() => {
+                  setToast(S.toastAck)
+                  return queryClient.invalidateQueries({ queryKey: ['incidents'] })
+                })
+                .catch(handleAuthError)
+            }}
+          >
+            {S.btnAcknowledge}
+          </button>
+        ) : (
+          <span className={styles.dim}>—</span>
+        ),
+    },
+  ]
+
+  const semanticColumns: Column<Incident>[] = [
+    { key: 'id', header: S.colId, render: (i) => <span className={styles.mono}>#{i.id}</span>, sortValue: (i) => i.id },
+    { key: 'title', header: S.colTitle, render: (i) => i.title },
+    { key: 'severity', header: S.colSeverity, render: (i) => <SeverityBadge severity={i.severity} /> },
+    { key: 'status', header: S.colStatus, render: (i) => <StatusBadge status={i.status} /> },
+    { key: 'mitre', header: S.colMitre, render: (i) => i.mitre_technique_id ?? '—' },
+  ]
+
+  if (incidentsQ.isLoading) {
     return (
-      <div style={{ padding: 20 }}>
-        <h2>Инциденты</h2>
-        <p style={{ color: '#d32f2f' }}>
-          Не удалось загрузить инциденты: {error.message}
-        </p>
+      <div className={styles.stack}>
+        <div className={styles.pageHeader}>
+          <h1 className={styles.pageTitle}>{S.pageIncidents}</h1>
+        </div>
+        <Card>
+          <div className={styles.skeleton} style={{ height: 240 }} />
+        </Card>
       </div>
     )
   }
 
+  if (incidentsQ.isError) {
+    return <ErrorState onRetry={() => void incidentsQ.refetch()} />
+  }
+
+  const selectedIds = [...selected].map((v) => Number(v)).filter((n) => Number.isFinite(n))
+
   return (
-    <div>
-      <h2>Инциденты</h2>
-
-      {showKeyForm && (
-        <ApiKeyGate
-          onDone={() => {
-            setShowKeyForm(false)
-            void queryClient.invalidateQueries({ queryKey: ['incidents'] })
-          }}
-        />
-      )}
-
-      <div
-        style={{
-          background: '#f8f9fa',
-          padding: 15,
-          borderRadius: 6,
-          marginBottom: 20,
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 15,
-        }}
-      >
-        <div>
-          <label style={{ display: 'block', marginBottom: 4, fontSize: 12, color: '#555' }}>
-            Критичность
-          </label>
-          <select
-            value={severity}
-            onChange={(e) => setSeverity(e.target.value as SeverityFilter)}
-            style={selectStyle}
+    <div className={styles.stack}>
+      <div className={styles.pageHeader}>
+        <h1 className={styles.pageTitle}>{S.pageIncidents}</h1>
+        <div className={styles.pageActions}>
+          {isDemoMode() && (
+            <button
+              type="button"
+              className={`${styles.button} ${styles.buttonPrimary}`}
+              onClick={() => simulate.mutate()}
+              disabled={simulate.isPending}
+            >
+              {S.btnSimulate}
+            </button>
+          )}
+          <a className={styles.button} href={exportUrl} download="incidents.csv">
+            {S.btnExportCsv}
+          </a>
+          <button
+            type="button"
+            className={styles.button}
+            onClick={() => void incidentsQ.refetch()}
           >
-            <option value="ALL">Все</option>
-            <option value="LOW">LOW</option>
-            <option value="MEDIUM">MEDIUM</option>
-            <option value="HIGH">HIGH</option>
-            <option value="CRITICAL">CRITICAL</option>
-          </select>
-        </div>
-
-        <div>
-          <label style={{ display: 'block', marginBottom: 4, fontSize: 12, color: '#555' }}>
-            Статус
-          </label>
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value as StatusFilter)}
-            style={selectStyle}
-          >
-            <option value="ALL">Все</option>
-            <option value="OPEN">OPEN</option>
-            <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
-          </select>
+            {S.btnRefresh}
+          </button>
         </div>
       </div>
 
-      <h3>Найдено инцидентов: {incidents?.length ?? 0}</h3>
+      <div className={styles.tabs}>
+        <button
+          type="button"
+          className={`${styles.tab} ${tab === 'list' ? styles.tabActive : ''}`}
+          onClick={() => updateParams((n) => n.delete('tab'))}
+        >
+          {S.pageIncidents}
+        </button>
+        <button
+          type="button"
+          className={`${styles.tab} ${tab === 'semantic' ? styles.tabActive : ''}`}
+          onClick={() => updateParams((n) => n.set('tab', 'semantic'))}
+        >
+          {S.btnSemanticSearch}
+        </button>
+      </div>
 
-      {incidents?.length === 0 && (
-        <p style={{ color: '#666', fontSize: 14 }}>Нет инцидентов с указанными фильтрами</p>
+      {tab === 'semantic' ? (
+        <Card>
+          <div className={styles.toolbar}>
+            <input
+              className={styles.input}
+              style={{ flex: 1, minWidth: 220 }}
+              placeholder={S.semanticSearchPlaceholder}
+              value={semanticQuery}
+              onChange={(e) => setSemanticQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && semanticQuery.trim()) {
+                  semanticSearch.mutate(semanticQuery.trim())
+                }
+              }}
+            />
+            <button
+              type="button"
+              className={`${styles.button} ${styles.buttonPrimary}`}
+              onClick={() => semanticQuery.trim() && semanticSearch.mutate(semanticQuery.trim())}
+              disabled={semanticSearch.isPending || !semanticQuery.trim()}
+            >
+              {S.btnSemanticSearch}
+            </button>
+          </div>
+          <div style={{ marginTop: 14 }} className={styles.stack}>
+            {semanticSearch.isError && (
+              <ErrorState
+                message={semanticSearch.error instanceof Error ? semanticSearch.error.message : undefined}
+                onRetry={() => semanticQuery.trim() && semanticSearch.mutate(semanticQuery.trim())}
+              />
+            )}
+            {!semanticResult && !semanticSearch.isPending && !semanticSearch.isError && (
+              <EmptyState title={S.semanticSearchEmpty} />
+            )}
+            {semanticResult && (
+              <>
+                {semanticResult.answer && (
+                  <div className={styles.card} style={{ boxShadow: 'none' }}>
+                    {semanticResult.answer}
+                  </div>
+                )}
+                {semanticResult.results.length === 0 ? (
+                  <EmptyState title={S.emptyIncidents} />
+                ) : (
+                  <DataTable
+                    columns={semanticColumns}
+                    data={semanticResult.results}
+                    rowKey={(i) => i.id}
+                    onRowClick={(i) => navigate(`/incidents/${i.id}`)}
+                  />
+                )}
+              </>
+            )}
+          </div>
+        </Card>
+      ) : (
+        <>
+          <div className={styles.filterBar}>
+            <div className={styles.filterField}>
+              <span className={styles.filterLabel}>{S.filterSeverity}</span>
+              <div className={styles.chipGroup}>
+                {SEVERITIES.map((sev) => (
+                  <button
+                    key={sev}
+                    type="button"
+                    className={`${styles.chip} ${severities.includes(sev) ? styles.chipActive : ''}`}
+                    onClick={() => toggleMulti('severity', sev)}
+                  >
+                    {sev}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={styles.filterField}>
+              <span className={styles.filterLabel}>{S.filterStatus}</span>
+              <div className={styles.chipGroup}>
+                {STATUSES.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`${styles.chip} ${statuses.includes(st) ? styles.chipActive : ''}`}
+                    onClick={() => toggleMulti('status', st)}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={styles.filterField}>
+              <span className={styles.filterLabel}>{S.filterHost}</span>
+              <input
+                className={styles.input}
+                value={host}
+                onChange={(e) =>
+                  updateParams((n) => {
+                    if (e.target.value) n.set('host', e.target.value)
+                    else n.delete('host')
+                  })
+                }
+                placeholder="web-01"
+              />
+            </div>
+            <div className={styles.filterField}>
+              <span className={styles.filterLabel}>{S.filterLlm}</span>
+              <select
+                className={styles.select}
+                value={llm}
+                onChange={(e) =>
+                  updateParams((n) => {
+                    if (e.target.value === 'any') n.delete('llm')
+                    else n.set('llm', e.target.value)
+                  })
+                }
+              >
+                <option value="any">{S.filterAny}</option>
+                <option value="true">{S.filterTrue}</option>
+                <option value="false">{S.filterFalse}</option>
+              </select>
+            </div>
+            <div className={styles.filterField} style={{ flex: 1, minWidth: 220 }}>
+              <span className={styles.filterLabel}>{S.filterSearch}</span>
+              <input
+                className={styles.input}
+                value={q}
+                onChange={(e) =>
+                  updateParams((n) => {
+                    if (e.target.value) n.set('q', e.target.value)
+                    else n.delete('q')
+                  })
+                }
+                placeholder={S.btnSearch}
+              />
+            </div>
+          </div>
+
+          <Card>
+            <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+              <div className={styles.row}>
+                <button
+                  type="button"
+                  className={styles.button}
+                  onClick={() => setSelected(new Set(filtered.map((i) => i.id)))}
+                >
+                  {S.btnSelectAll}
+                </button>
+                <button
+                  type="button"
+                  className={styles.button}
+                  onClick={() => setSelected(new Set())}
+                >
+                  {S.btnClearSelection}
+                </button>
+              </div>
+              {selected.size > 0 && (
+                <button
+                  type="button"
+                  className={`${styles.button} ${styles.buttonPrimary}`}
+                  onClick={() => bulkAck.mutate(selectedIds)}
+                  disabled={bulkAck.isPending || selectedIds.length === 0}
+                >
+                  {S.btnBulkAck} ({selectedIds.length})
+                </button>
+              )}
+            </div>
+            <DataTable
+              columns={columns}
+              data={filtered}
+              rowKey={(i) => i.id}
+              pageSize={10}
+              onRowClick={(i) => navigate(`/incidents/${i.id}`)}
+              selectable
+              selectedKeys={selected}
+              onSelectionChange={setSelected}
+              emptyTitle={S.emptyIncidents}
+              emptyHint={S.emptyHint}
+            />
+          </Card>
+        </>
       )}
 
-      {incidents && incidents.length > 0 && (
-        <table style={tableStyle}>
-          <thead>
-            <tr style={{ background: '#f8f9fa' }}>
-              <th style={thStyle}>ID</th>
-              <th style={thStyle}>Заголовок</th>
-              <th style={thStyle}>Критичность</th>
-              <th style={thStyle}>Статус</th>
-              <th style={thStyle}>Время</th>
-              <th style={thStyle}>Действие</th>
-            </tr>
-          </thead>
-          <tbody>
-            {incidents.map((incident) => (
-              <tr key={incident.id} style={{ borderBottom: '1px solid #e3e6e8' }}>
-                <td style={tdStyle}>{incident.id}</td>
-                <td style={tdStyle}>
-                  <div>{incident.title}</div>
-                  {/* Признак запасного разбора: нейросеть была недоступна. */}
-                  {incident.llm_fallback && (
-                    <small style={{ color: '#b26a00' }}>
-                      без разбора нейросетью
-                    </small>
-                  )}
-                </td>
-                <td style={tdStyle}>{incident.severity}</td>
-                <td style={tdStyle}>
-                  {incident.status === 'OPEN' ? (
-                    <span style={{ color: '#d32f2f', fontWeight: 600 }}>OPEN</span>
-                  ) : (
-                    <span style={{ color: '#2e7d32', fontWeight: 600 }}>ACKNOWLEDGED</span>
-                  )}
-                </td>
-                <td style={tdStyle}>
-                  <small>{new Date(incident.timestamp).toLocaleString()}</small>
-                </td>
-                <td style={tdStyle}>
-                  {incident.status === 'OPEN' ? (
-                    <button
-                      type="button"
-                      onClick={() => acknowledge(incident.id)}
-                      disabled={isAcknowledging}
-                      style={buttonStyle}
-                    >
-                      Принять
-                    </button>
-                  ) : (
-                    <span style={{ color: '#666', fontSize: 11 }}>Принят</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <Toast message={toast} onClose={() => setToast('')} />
+      {keyGate && (
+        <ApiKeyGate
+          onDone={() => {
+            setKeyGate(false)
+            void queryClient.invalidateQueries({ queryKey: ['incidents'] })
+          }}
+          onClose={() => setKeyGate(false)}
+        />
       )}
     </div>
   )
-}
-
-// Стили вынесены в константы, чтобы не переписывать одинаковые объекты
-// в каждой ячейке таблицы.
-const selectStyle: CSSProperties = {
-  width: '100%',
-  padding: 6,
-  border: '1px solid #ddd',
-  borderRadius: 4,
-}
-
-const tableStyle: CSSProperties = {
-  width: '100%',
-  borderCollapse: 'collapse',
-}
-
-const thStyle: CSSProperties = {
-  padding: 8,
-  textAlign: 'left',
-  fontSize: 13,
-}
-
-const tdStyle: CSSProperties = {
-  padding: 8,
-  fontSize: 13,
-  verticalAlign: 'top',
-}
-
-const buttonStyle: CSSProperties = {
-  padding: '4px 10px',
-  fontSize: 12,
-  cursor: 'pointer',
 }

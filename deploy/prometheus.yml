@@ -32,15 +32,8 @@ scrape_configs:
     static_configs:
       - targets: ['collector:9109']
 
-  # Метрики хостовой машины через node-exporter.
-  #
-  # ВНИМАНИЕ: сервис node-exporter не поднят в docker-compose. Пока его нет,
-  # этот job будет в состоянии down в интерфейсе Prometheus
-  # (http://localhost:9090/targets). Чтобы убрать ошибку, либо поднимите
-  # контейнер node-exporter, либо закомментируйте этот блок.
+  # Метрики хостовой машины через node-exporter (сервис node-exporter в compose).
   - job_name: 'node-exporter'
     scrape_interval: 10s
     static_configs:
-      # host.docker.internal — специальное имя, ведущее на хостовую машину
-      # изнутри контейнера. На Linux требует дополнительной настройки.
-      - targets: ['host.docker.internal:9100']
+      - targets: ['node-exporter:9100']

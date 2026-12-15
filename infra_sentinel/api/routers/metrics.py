@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +39,7 @@ PROTECTED_WRITES = [Depends(verify_admin_key)]
     response_model=MetricResponse,
     status_code=201,
     dependencies=PROTECTED_WRITES,
+    summary="Добавить метрику",
 )
 async def create_metric(
     data: MetricCreate,
@@ -60,11 +63,13 @@ async def create_metric(
     return metric
 
 
-@router.get("", response_model=list[MetricResponse])
+@router.get("", response_model=list[MetricResponse], summary="Список метрик")
 async def get_metrics(
     metric_name: str | None = Query(None, description="Отбор по имени метрики"),
     host: str | None = Query(None, description="Отбор по хосту"),
-    limit: int = Query(100, ge=1, le=1000, description="Максимум записей в ответе"),
+    since: datetime | None = Query(None, description="Начало периода"),
+    until: datetime | None = Query(None, description="Конец периода"),
+    limit: int = Query(100, ge=1, le=10000, description="Максимум записей в ответе"),
     session: AsyncSession = Depends(get_db_session),
 ):
     """Получить последние метрики с необязательными фильтрами.
@@ -78,13 +83,17 @@ async def get_metrics(
         query = query.where(Metric.metric_name == metric_name)
     if host:
         query = query.where(Metric.host == host)
+    if since:
+        query = query.where(Metric.timestamp >= since)
+    if until:
+        query = query.where(Metric.timestamp <= until)
 
     query = query.limit(limit)
     result = await session.execute(query)
     return result.scalars().all()
 
 
-@router.get("/latest/{metric_name}", response_model=MetricResponse | None)
+@router.get("/latest/{metric_name}", response_model=MetricResponse | None, summary="Последнее значение метрики")
 async def get_latest_metric(
     metric_name: str,
     host: str | None = Query(None),

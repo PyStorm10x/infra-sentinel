@@ -8,8 +8,8 @@ services:
       POSTGRES_USER: ${DATABASE_USER:-sentinel}
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-sentinel_pass}
       POSTGRES_DB: ${DATABASE_NAME:-sentinel}
-    ports:
-      - "5432:5432"
+    expose:
+      - "5432"
     volumes:
       - tsdb_data:/var/lib/postgresql/data
       - ./init-db.sql:/docker-entrypoint-initdb.d/00-init.sql
@@ -26,8 +26,8 @@ services:
     image: redis:7-alpine
     container_name: infra-sentinel-redis
     restart: unless-stopped
-    ports:
-      - "6379:6379"
+    expose:
+      - "6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -43,8 +43,8 @@ services:
     image: chromadb/chroma:0.6.0
     container_name: infra-sentinel-chromadb
     restart: unless-stopped
-    ports:
-      - "8001:8000"
+    expose:
+      - "8000"
     volumes:
       - chroma_data:/chroma/chroma
     healthcheck:
@@ -62,12 +62,14 @@ services:
       dockerfile: deploy/Dockerfile.api
     container_name: infra-sentinel-api
     restart: unless-stopped
-    # Наружу API не смотрим: доступ через nginx. Если нужен прямой
-    # доступ для отладки — раскомментируй строку ниже.
-    # ports:
-    #   - "8000:8000"
+    # Наружу API не смотрим: доступ через Traefik (ADR-013).
+    expose:
+      - "8000"
     env_file:
-      - ../.env
+      - path: ./.env
+        required: false
+      - path: ../.env
+        required: false
     environment:
       - DATABASE_URL=postgresql+asyncpg://${DATABASE_USER:-sentinel}:${DATABASE_PASSWORD:-sentinel_pass}@db:5432/${DATABASE_NAME:-sentinel}
       - REDIS_URL=redis://redis:6379/0
@@ -98,10 +100,13 @@ services:
       dockerfile: deploy/Dockerfile.collector
     container_name: infra-sentinel-collector
     restart: unless-stopped
-    ports:
-      - "9109:9109"
+    expose:
+      - "9109"
     env_file:
-      - ../.env
+      - path: ./.env
+        required: false
+      - path: ../.env
+        required: false
     environment:
       - DATABASE_URL=postgresql+asyncpg://${DATABASE_USER:-sentinel}:${DATABASE_PASSWORD:-sentinel_pass}@db:5432/${DATABASE_NAME:-sentinel}
       - REDIS_URL=redis://redis:6379/0
@@ -123,7 +128,10 @@ services:
     container_name: infra-sentinel-analyzer
     restart: unless-stopped
     env_file:
-      - ../.env
+      - path: ./.env
+        required: false
+      - path: ../.env
+        required: false
     environment:
       - DATABASE_URL=postgresql+asyncpg://${DATABASE_USER:-sentinel}:${DATABASE_PASSWORD:-sentinel_pass}@db:5432/${DATABASE_NAME:-sentinel}
       - REDIS_URL=redis://redis:6379/0
@@ -145,9 +153,8 @@ services:
     container_name: infra-sentinel-prometheus
     restart: unless-stopped
     # Внутри сети: Grafana обращается к нему по имени, наружу не нужен.
-    # Для ручной отладки раскомментируй порты.
-    # ports:
-    #   - "9090:9090"
+    expose:
+      - "9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -171,8 +178,8 @@ services:
     image: grafana/loki:3.0.0
     container_name: infra-sentinel-loki
     restart: unless-stopped
-    # ports:
-    #   - "3100:3100"
+    expose:
+      - "3100"
     volumes:
       - ./loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
       - loki_data:/loki
@@ -214,15 +221,16 @@ services:
       - sentinel-net
 
   # ─── Grafana ───
-  # Порт наружу убран: доступ через nginx по /grafana/.
-  # Сменить admin/admin перед выкладкой в продакшн!
+  # Порт наружу убран: доступ через Traefik по /grafana/ (ADR-013).
   grafana:
     image: grafana/grafana:latest
     container_name: infra-sentinel-grafana
     restart: unless-stopped
+    expose:
+      - "3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
       - GF_USERS_ALLOW_SIGN_UP=false
       # Корректные ссылки и редиректы за обратным прокси.
       - GF_SERVER_ROOT_URL=%(protocol)s://%(domain)s/grafana/
@@ -241,16 +249,17 @@ services:
     networks:
       - sentinel-net
 
-  # ─── pgAdmin (необязательно, для просмотра базы через браузер) ───
+  # ─── pgAdmin (только профиль debug, для просмотра базы через браузер) ───
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: infra-sentinel-pgadmin
     restart: unless-stopped
-    ports:
-      - "5050:80"
+    profiles: ["debug"]
+    expose:
+      - "80"
     environment:
-      - PGADMIN_DEFAULT_EMAIL=admin@sentinel.example.com
-      - PGADMIN_DEFAULT_PASSWORD=admin
+      - PGADMIN_DEFAULT_EMAIL=${PGADMIN_DEFAULT_EMAIL:-admin@sentinel.example.com}
+      - PGADMIN_DEFAULT_PASSWORD=${PGADMIN_DEFAULT_PASSWORD}
       - PGADMIN_ALLOW_SPECIAL_EMAIL_DOMAINS=sentinel.local
     depends_on:
       - db
@@ -258,35 +267,27 @@ services:
       - sentinel-net
 
   # ─── Фронтенд-приложение (React, статика в nginx) ───
-  # Порт наружу убран: его отдаёт reverse-proxy nginx.
+  # Наружу не смотрит: SPA отдаёт Traefik (ADR-013).
   frontend:
     build: ../frontend
     container_name: infra-sentinel-frontend
     restart: unless-stopped
+    expose:
+      - "80"
     depends_on:
       - api
     networks:
       - sentinel-net
 
-  # ─── Nginx Reverse Proxy ───
-  # Единственная точка входа: статика фронтенда, проксирование на API,
-  # Swagger UI (/docs) и Grafana (/grafana/).
-  nginx:
-    image: nginx:alpine
-    container_name: infra-sentinel-nginx
+  # ─── Node Exporter (метрики хостовой машины для Prometheus) ───
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: infra-sentinel-node-exporter
     restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      # Для production раскомментировать и подключить сертификаты:
-      # - ./nginx/certs:/etc/nginx/certs:ro
+    expose:
+      - "9100"
     networks:
       - sentinel-net
-    depends_on:
-      api:
-        condition: service_healthy
 
 volumes:
   tsdb_data:

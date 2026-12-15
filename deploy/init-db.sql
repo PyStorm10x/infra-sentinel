@@ -106,6 +106,21 @@ CREATE INDEX IF NOT EXISTS idx_incidents_severity ON incidents (severity);
 CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents (status);
 CREATE INDEX IF NOT EXISTS idx_incidents_time ON incidents (timestamp DESC);
 
+-- Расширение допустимых статусов инцидента (Phase 4.3).
+ALTER TABLE incidents DROP CONSTRAINT IF EXISTS incidents_status_check;
+ALTER TABLE incidents ADD CONSTRAINT incidents_status_check
+    CHECK (status IN ('OPEN', 'ACKNOWLEDGED', 'FALSE_POSITIVE'));
+
+-- ─── Комментарии к инцидентам (Phase 4.5) ───
+CREATE TABLE IF NOT EXISTS incident_comments (
+    id          SERIAL PRIMARY KEY,
+    incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    author      VARCHAR(128) NOT NULL DEFAULT 'web-ui',
+    text        TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_incident_comments_incident ON incident_comments (incident_id);
+
 -- ─── Справочник техник MITRE ATT&CK ───
 --
 -- Что это: публичный каталог приёмов атак. Каждая техника имеет идентификатор

@@ -1,41 +1,44 @@
-/**
- * Раскладка приложения: боковое меню слева, содержимое справа.
- *
- * Как работает <Outlet />: этот компонент отрисовывается один раз, а внутрь
- * него react-router подставляет страницу текущего маршрута. За счёт этого
- * меню не перерисовывается при переходах, а состояние страниц сохраняется.
- *
- * Аналогия с Django: это base.html с блоком {% block content %}, только
- * связь идёт через компонент-обёртку, а не через наследование шаблонов.
- */
-import { Outlet } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Outlet, useLocation } from 'react-router-dom'
 import { Header } from '../common/Header'
 import { Sidebar } from '../common/Sidebar'
+import type { PageDescriptor } from '../common/Sidebar'
+import { ApiKeyGate } from '../ui/ApiKeyGate'
+import { S } from '../../i18n/strings'
+import { isDemoMode } from '../../services/api'
+import styles from '../../styles/app.module.css'
 
-interface MainLayoutProps {
-  /** Страницы для бокового меню. */
-  pages: { name: string; path: string }[]
-}
+export function MainLayout({ pages }: { pages: PageDescriptor[] }) {
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [keyGateOpen, setKeyGateOpen] = useState(false)
+  const location = useLocation()
 
-export function MainLayout({ pages }: MainLayoutProps) {
+  useEffect(() => {
+    setSidebarOpen(false)
+  }, [location.pathname])
+
   return (
-    <div style={layoutStyle}>
-      <Sidebar pages={pages} />
-      <main style={mainStyle}>
-        <Header />
-        <Outlet />
-      </main>
+    <div className={styles.layout}>
+      <Sidebar pages={pages} open={sidebarOpen} onNavigate={() => setSidebarOpen(false)} />
+      {sidebarOpen && (
+        <div className={styles.overlay} onClick={() => setSidebarOpen(false)} />
+      )}
+      <div className={styles.main}>
+        <Header
+          onMenuClick={() => setSidebarOpen((v) => !v)}
+          onApiKeyClick={() => setKeyGateOpen(true)}
+        />
+        <div className={styles.content}>
+          {isDemoMode() && <div className={styles.demoBanner}>{S.demoBanner}</div>}
+          <Outlet />
+        </div>
+      </div>
+      {keyGateOpen && (
+        <ApiKeyGate
+          onDone={() => setKeyGateOpen(false)}
+          onClose={() => setKeyGateOpen(false)}
+        />
+      )}
     </div>
   )
-}
-
-const layoutStyle = {
-  display: 'flex',
-  minHeight: '100vh',
-}
-
-const mainStyle = {
-  flex: 1,
-  padding: '20px 24px',
-  minWidth: 0,
 }

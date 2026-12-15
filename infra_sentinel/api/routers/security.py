@@ -16,7 +16,7 @@ router = APIRouter(
 )
 
 
-@router.get("", response_model=list[SecurityEventResponse])
+@router.get("", response_model=list[SecurityEventResponse], summary="Список событий безопасности")
 async def get_security_events(
     event_type: str | None = Query(None, description="Отбор по типу события"),
     source_ip: str | None = Query(None, description="Отбор по исходному IP-адресу"),
@@ -47,7 +47,7 @@ async def get_security_events(
     return result.scalars().all()
 
 
-@router.get("/stats/summary")
+@router.get("/stats/summary", summary="Сводка событий безопасности")
 async def get_event_summary(
     session: AsyncSession = Depends(get_db_session),
 ):

@@ -14,14 +14,6 @@
 | [ADR 008](008-graceful-degradation-llm-rag.md) | Graceful Degradation при сбоях AI | accepted | 2026-12-13 |
 | [ADR 009](009-prometheus-metrics-export.md) | Prometheus Metrics Export | accepted | 2026-12-13 |
 | [ADR 010](010-sql-only-schema-no-migrations.md) | SQL-only схема без миграций | accepted | 2026-12-13 |
-
-### Новые ADR (последние)
-
-Следующие ADR добавляются в рамках ревизии документации:
-
-- [ADR <номер>: Фронтенд как SPA (React + Vite + TanStack Query)](#adr-фронтенд-как-spa-react--vite--tanstack-query)
-- [ADR <номер>: Модель доступа «публичное чтение + API-ключ на мутации»](#adr-модель-доступа-публичное-чтение--api-ключ-на-мутации)
-- [ADR <номер>: Единая точка входа nginx и Grafana за под-путем /grafana/](#adr-единая-точка-входа-nginx и-grafana-за-под-путем-grafana)
-
-*Последнее обновление: 2026-12-14 — ревизия документации.
-Новые ADR будут нумероватьсяcontinuing от 011.*
+| [ADR 011](011-frontend-spa.md) | Фронтенд как SPA (React + Vite + TanStack Query) | accepted | 2026-12-14 |
+| [ADR 012](012-access-model.md) | Модель доступа «Публичное чтение + API-ключ на мутации» | accepted | 2026-12-14 |
+| [ADR 013](013-nginx-grafana-subpath.md) | Единая точка входа nginx и Grafana за под-путем /grafana/ | accepted | 2026-12-14 |

@@ -1,25 +1,52 @@
-/**
- * Шапка приложения.
- *
- * Кнопка «Выйти» намеренно неактивна: в проекте пока нет аутентификации —
- * доступ к API идёт через общий ключ, который подставляет прокси-сервер.
- * Личных учётных записей нет, поэтому и выходить не из чего.
- *
- * Когда появится вход по токенам (ADR-0006), здесь появится обработчик,
- * очищающий токен и перекидывающий на страницу входа.
- */
-export function Header() {
+import { useEffect, useState } from 'react'
+import { S } from '../../i18n/strings'
+import { ThemeToggle } from '../ui/ThemeToggle'
+import styles from '../../styles/app.module.css'
+
+export function Header({
+  onMenuClick,
+  onApiKeyClick,
+}: {
+  onMenuClick: () => void
+  onApiKeyClick: () => void
+}) {
+  const [hasKey, setHasKey] = useState(false)
+
+  useEffect(() => {
+    const sync = () => setHasKey(Boolean(localStorage.getItem('admin_api_key')))
+    sync()
+    window.addEventListener('api-key-changed', sync)
+    window.addEventListener('api-key-cleared', sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener('api-key-changed', sync)
+      window.removeEventListener('api-key-cleared', sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [])
+
   return (
-    <header style={headerStyle}>
-      <div style={{ fontSize: 13, color: '#666' }}>
-        Мониторинг безопасности инфраструктуры
+    <header className={styles.topbar}>
+      <button
+        type="button"
+        className={styles.hamburger}
+        onClick={onMenuClick}
+        aria-label="Menu"
+      >
+        ☰
+      </button>
+      <span className={styles.brandMark}>🛡</span>
+      <div className={styles.topbarTitle}>
+        <strong style={{ color: 'var(--text)' }}>{S.appTitle}</strong>
+        <span style={{ marginLeft: 10 }}>{S.appSubtitle}</span>
+      </div>
+      <div className={styles.topbarRight}>
+        <button type="button" className={styles.apiKeyButton} onClick={onApiKeyClick}>
+          <span className={`${styles.dot} ${hasKey ? styles.dotOk : ''}`} />
+          <span>{hasKey ? S.apiKeySet : S.apiKeyMissing}</span>
+        </button>
+        <ThemeToggle />
       </div>
     </header>
   )
-}
-
-const headerStyle = {
-  padding: '12px 0',
-  marginBottom: 20,
-  borderBottom: '1px solid #e3e6e8',
 }

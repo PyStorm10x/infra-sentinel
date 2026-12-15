@@ -1,153 +1,199 @@
-/**
- * Страница метрик системы.
- *
- * Метрики собирает сервис collector каждые 10 секунд (METRICS_INTERVAL_SECONDS).
- * Здесь показывается выборка последних записей с фильтром по имени метрики.
- *
- * Отличие от Django: данные приходят из хука useQuery, а не из контекста
- * шаблона. React Query кэширует ответ и перезапрашивает по таймеру.
- */
-import { useState } from 'react'
-import type { CSSProperties } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, type Metric } from '../services/api'
-import { Spinner } from '../components/common'
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import { S } from '../i18n/strings'
+import { formatDate, formatTime, formatNumber, rangeStart } from '../lib/format'
+import type { TimeRange } from '../lib/format'
+import { api } from '../services/api'
+import type { Metric } from '../services/api'
+import {
+  Card,
+  CardSkeleton,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  TimeRangePicker,
+} from '../components/ui'
+import type { Column } from '../components/ui'
+import styles from '../styles/app.module.css'
 
-/**
- * Имена метрик, которые пишет collector.
- *
- * Список зафиксирован, а не выводится из данных: если подтянуть из ответа,
- * выпадающий список будет меняться от запроса к запросу и прыгать под курсором.
- */
+const HOSTS = ['web-01', 'db-01', 'backup-01']
 const METRIC_NAMES = [
   'cpu.percent',
   'memory.percent',
-  'memory.used_mb',
-  'disk.usage.percent',
   'network.bytes_sent',
   'network.bytes_recv',
-  'system.load_average',
-] as const
+  'disk.usage_percent',
+]
+const COLORS = ['#4f8cff', '#22d3ee', '#f59e0b', '#fb7185', '#a78bfa', '#34d399']
+
+type SeriesPoint = { time: string; [key: string]: string | number }
 
 export function MetricsPage() {
-  const [metricName, setMetricName] = useState<string>('')
+  const [range, setRange] = useState<TimeRange>('24h')
+  const [hosts, setHosts] = useState<string[]>(['web-01'])
+  const [metrics, setMetrics] = useState<string[]>(['cpu.percent'])
+  const startIso = useMemo(() => rangeStart(range).toISOString(), [range])
 
-  const {
-    data: metrics,
-    isLoading,
-    isError,
-    error,
-  } = useQuery({
-    queryKey: ['metrics', metricName],
+  const toggle = (list: string[], value: string, setter: (v: string[]) => void) => {
+    if (list.includes(value)) {
+      if (list.length > 1) setter(list.filter((v) => v !== value))
+    } else {
+      setter([...list, value])
+    }
+  }
+
+  const seriesQ = useQuery({
+    queryKey: ['metrics-series', startIso, hosts, metrics],
     queryFn: async () => {
-      const params: Record<string, string> = { limit: '100' }
-      if (metricName) params.metric_name = metricName
-      const response = await api.get<Metric[]>('/metrics', { params })
-      return response.data
+      const requests: Promise<{ host: string; metric: string; rows: Metric[] }>[] = []
+      for (const host of hosts) {
+        for (const metric of metrics) {
+          requests.push(
+            api
+              .get<Metric[]>('/metrics', {
+                params: { metric_name: metric, host, since: startIso, limit: 5000 },
+              })
+              .then((r) => ({ host, metric, rows: r.data })),
+          )
+        }
+      }
+      return Promise.all(requests)
     },
     refetchInterval: 30000,
   })
 
-  if (isLoading) {
-    return <Spinner label="Загрузка метрик..." />
-  }
+  const seriesKeys = useMemo(
+    () => hosts.flatMap((h) => metrics.map((m) => ({ host: h, metric: m, key: `${h} · ${m}` }))),
+    [hosts, metrics],
+  )
 
-  if (isError) {
-    return (
-      <div style={{ padding: 20 }}>
-        <h2>Метрики системы</h2>
-        <p style={{ color: '#d32f2f' }}>Не удалось загрузить метрики: {error.message}</p>
-      </div>
+  const chartData = useMemo(() => {
+    const map = new Map<string, SeriesPoint>()
+    for (const group of seriesQ.data ?? []) {
+      for (const row of group.rows) {
+        const point = map.get(row.timestamp) ?? { time: row.timestamp }
+        point[`${group.host} · ${group.metric}`] = row.value
+        map.set(row.timestamp, point)
+      }
+    }
+    return [...map.values()].sort(
+      (a, b) => new Date(a.time).getTime() - new Date(b.time).getTime(),
     )
-  }
+  }, [seriesQ.data])
+
+  const latestRows = useMemo(() => {
+    const all = (seriesQ.data ?? []).flatMap((g) => g.rows)
+    return [...all]
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 50)
+  }, [seriesQ.data])
+
+  const columns: Column<Metric>[] = [
+    { key: 'time', header: S.colTime, render: (m) => formatDate(m.timestamp), sortValue: (m) => m.timestamp },
+    { key: 'host', header: S.colHost, render: (m) => m.host, sortValue: (m) => m.host },
+    { key: 'metric', header: S.colMetric, render: (m) => <span className={styles.mono}>{m.metric_name}</span>, sortValue: (m) => m.metric_name },
+    { key: 'value', header: S.colValue, render: (m) => formatNumber(m.value), sortValue: (m) => m.value },
+  ]
 
   return (
-    <div>
-      <h2>Метрики системы</h2>
-
-      <div style={{ marginBottom: 20 }}>
-        <label style={{ display: 'block', marginBottom: 4, fontSize: 12, color: '#555' }}>
-          Метрика
-        </label>
-        <select
-          value={metricName}
-          onChange={(e) => setMetricName(e.target.value)}
-          style={{ ...selectStyle, width: 'auto', minWidth: 240 }}
-        >
-          <option value="">Все метрики</option>
-          {METRIC_NAMES.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
+    <div className={styles.stack}>
+      <div className={styles.pageHeader}>
+        <h1 className={styles.pageTitle}>{S.pageMetrics}</h1>
+        <TimeRangePicker value={range} onChange={setRange} />
       </div>
 
-      <h3>Последние записей: {metrics?.length ?? 0}</h3>
-
-      {metrics?.length === 0 && (
-        <p style={{ color: '#666', fontSize: 14 }}>
-          Метрики не поступали. Проверьте, что контейнер collector запущен
-          (docker compose ps).
-        </p>
-      )}
-
-      {metrics && metrics.length > 0 && (
-        <table style={tableStyle}>
-          <thead>
-            <tr style={{ background: '#f8f9fa' }}>
-              <th style={thStyle}>Метрика</th>
-              <th style={thStyle}>Хост</th>
-              <th style={thStyle}>Значение</th>
-              <th style={thStyle}>Метки</th>
-              <th style={thStyle}>Время</th>
-            </tr>
-          </thead>
-          <tbody>
-            {metrics.map((metric) => (
-              <tr key={metric.id} style={{ borderBottom: '1px solid #e3e6e8' }}>
-                <td style={tdStyle}>{metric.metric_name}</td>
-                <td style={tdStyle}>{metric.host}</td>
-                <td style={tdStyle}>{metric.value.toFixed(2)}</td>
-                {/* labels — свободный словарь JSONB: номер ядра, точка монтирования
-                    диска, период загрузки. Показываем только когда не пуст. */}
-                <td style={tdStyle}>
-                  <small>
-                    {Object.keys(metric.labels).length > 0
-                      ? JSON.stringify(metric.labels)
-                      : '—'}
-                  </small>
-                </td>
-                <td style={tdStyle}>
-                  <small>{new Date(metric.timestamp).toLocaleString()}</small>
-                </td>
-              </tr>
+      <div className={styles.filterBar}>
+        <div className={styles.filterField} style={{ minWidth: 240 }}>
+          <span className={styles.filterLabel}>{S.metricsHost}</span>
+          <div className={styles.chipGroup}>
+            {HOSTS.map((h) => (
+              <button
+                key={h}
+                type="button"
+                className={`${styles.chip} ${hosts.includes(h) ? styles.chipActive : ''}`}
+                onClick={() => toggle(hosts, h, setHosts)}
+              >
+                {h}
+              </button>
             ))}
-          </tbody>
-        </table>
+          </div>
+        </div>
+        <div className={styles.filterField} style={{ flex: 1 }}>
+          <span className={styles.filterLabel}>{S.metricsMetric}</span>
+          <div className={styles.chipGroup}>
+            {METRIC_NAMES.map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`${styles.chip} ${metrics.includes(m) ? styles.chipActive : ''}`}
+                onClick={() => toggle(metrics, m, setMetrics)}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {seriesQ.isLoading && <CardSkeleton height={260} />}
+      {seriesQ.isError && <ErrorState onRetry={() => void seriesQ.refetch()} />}
+
+      {!seriesQ.isLoading && !seriesQ.isError && (
+        <>
+          <Card title={S.pageMetrics}>
+            {chartData.length === 0 ? (
+              <EmptyState title={S.emptyRange} />
+            ) : (
+              <div className={styles.chartWrap} style={{ height: 320 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                    <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} minTickGap={30} />
+                    <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
+                    <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
+                    <Legend />
+                    {seriesKeys.map((s, idx) => (
+                      <Line
+                        key={s.key}
+                        type="monotone"
+                        dataKey={s.key}
+                        stroke={COLORS[idx % COLORS.length]}
+                        dot={false}
+                        strokeWidth={2}
+                        connectNulls
+                      />
+                    ))}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </Card>
+
+          <Card>
+            {latestRows.length === 0 ? (
+              <EmptyState title={S.noMetrics} />
+            ) : (
+              <DataTable
+                columns={columns}
+                data={latestRows}
+                rowKey={(m) => m.id}
+                pageSize={10}
+                emptyTitle={S.noMetrics}
+              />
+            )}
+          </Card>
+        </>
       )}
     </div>
   )
-}
-
-const selectStyle: CSSProperties = {
-  padding: 6,
-  border: '1px solid #ddd',
-  borderRadius: 4,
-}
-
-const tableStyle: CSSProperties = {
-  width: '100%',
-  borderCollapse: 'collapse',
-}
-
-const thStyle: CSSProperties = {
-  padding: 8,
-  textAlign: 'left',
-  fontSize: 13,
-}
-
-const tdStyle: CSSProperties = {
-  padding: 8,
-  fontSize: 13,
 }

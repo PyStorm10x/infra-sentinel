@@ -1,76 +1,112 @@
-/**
- * Клиент API и типы данных бэкенда.
- *
- * Почему baseURL относительный ('/api/v1'), а не 'http://localhost:8000':
- *
- * Запросы идут через прокси-сервер Vite (см. server.proxy в vite.config.ts).
- * Браузер видит один и тот же origin — localhost:5173 — и не запускает CORS-
- * проверку. Прокси на своей стороне подставляет заголовок X-API-Key, поэтому
- * ключ не попадает в собираемый бандл и не виден в DevTools.
- *
- * В production эту роль берёт на себя nginx (frontend/nginx.conf).
- */
-import axios from 'axios';
+import axios from 'axios'
 
-/**
- * Axios-инстанс с настроенным baseURL.
- *
- * Экспортируется как именованный, а не default: так импорт на месте чтения
- * показывает источник — `import { api } from '../services/api'`. С default
- * импортом строка `import api from ...` выглядит так, будто api — это модуль.
- */
+export const API_BASE = '/api/v1'
+
 export const api = axios.create({
-  baseURL: '/api/v1',
-  timeout: 10000,
+  baseURL: API_BASE,
+  timeout: 15000,
 })
 
-// ─── Типы данных ───
-//
-// Соответствуют Pydantic-схемам в infra_sentinel/api/schemas.py.
-// Если поле там изменится, его нужно изменить и здесь — иначе TypeScript
-// молча пропустит несовпадение, а интерфейс покажет пустоту.
+api.interceptors.request.use((config) => {
+  const key = localStorage.getItem('admin_api_key')
+  if (key) config.headers.set('X-API-Key', key)
+  return config
+})
 
-/** Замер метрики системы (Pydantic-схема MetricResponse). */
-export interface Metric {
-  id: number;
-  timestamp: string;
-  metric_name: string;
-  value: number;
-  host: string;
-  labels: Record<string, unknown>;
-}
-
-/** Событие безопасности из системного лога (SecurityEventResponse). */
-export interface SecurityEvent {
-  id: number;
-  timestamp: string;
-  source_ip: string | null;
-  event_type: string;
-  user: string | null;
-  raw_log: string;
-  severity: Severity;
-  host: string;
-}
-
-/** Инцидент — результат разбора нейросетью (IncidentResponse). */
-export interface Incident {
-  id: number;
-  timestamp: string;
-  title: string;
-  description: string | null;
-  incident_type: string | null;
-  severity: Severity;
-  mitre_technique_id: string | null;
-  recommended_action: string | null;
-  explanation: string | null;
-  status: IncidentStatus;
-  acknowledged_at: string | null;
-  acknowledged_by: string | null;
-  /** true — нейросеть была недоступна, инцидент собран запасным правилом. */
-  llm_fallback: boolean;
-}
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      localStorage.removeItem('admin_api_key')
+      window.dispatchEvent(new Event('api-key-cleared'))
+    }
+    return Promise.reject(error)
+  },
+)
 
 export type Severity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
-export type IncidentStatus = 'OPEN' | 'ACKNOWLEDGED'
+export type IncidentStatus = 'OPEN' | 'ACKNOWLEDGED' | 'FALSE_POSITIVE'
 
-export default api;
+export interface Metric {
+  id: number
+  timestamp: string
+  metric_name: string
+  value: number
+  host: string
+  labels: Record<string, unknown>
+}
+
+export interface SecurityEvent {
+  id: number
+  timestamp: string
+  source_ip: string | null
+  event_type: string
+  user: string | null
+  raw_log: string
+  severity: Severity | string
+  host: string
+}
+
+export interface Anomaly {
+  id: number
+  timestamp: string
+  metric_id: number | null
+  metric_name: string | null
+  value: number | null
+  expected_value: number | null
+  score: number
+  host: string
+  description: string | null
+}
+
+export interface Incident {
+  id: number
+  timestamp: string
+  title: string
+  description: string | null
+  incident_type: string | null
+  severity: Severity
+  mitre_technique_id: string | null
+  recommended_action: string | null
+  explanation: string | null
+  status: IncidentStatus
+  acknowledged_at: string | null
+  acknowledged_by: string | null
+  llm_fallback: boolean
+  host?: string | null
+  raw_event_id?: number | null
+  anomaly_id?: number | null
+}
+
+export interface IncidentComment {
+  id: number
+  incident_id: number
+  author: string
+  text: string
+  created_at: string
+}
+
+export interface StatusResponse {
+  db: 'ok' | 'fail'
+  redis: 'ok' | 'fail'
+  chroma: 'ok' | 'fail'
+  llm: 'ok' | 'degraded' | 'fail'
+  telegram: 'ok' | 'disabled'
+  collector_last_seen: string | null
+  analyzer_last_seen: string | null
+}
+
+export interface SemanticSearchResponse {
+  query: string
+  answer: string | null
+  results: Incident[]
+}
+
+export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
+export const DEMO_API_KEY = import.meta.env.VITE_DEMO_API_KEY ?? ''
+
+export function isDemoMode(): boolean {
+  return DEMO_MODE
+}
+
+export default api
