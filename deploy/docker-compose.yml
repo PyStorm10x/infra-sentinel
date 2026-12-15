@@ -92,6 +92,22 @@ services:
       start_period: 10s
     networks:
       - sentinel-net
+      - web
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-web}"
+      - "traefik.http.middlewares.sentinel-api-strip.stripPrefix.prefixes=/api"
+      - "traefik.http.routers.sentinel-api.rule=Host(`${SENTINEL_DOMAIN:-infrasentineldev.duckdns.org}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.sentinel-api.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.sentinel-api.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.sentinel-api.middlewares=sentinel-api-strip"
+      - "traefik.http.routers.sentinel-api.service=sentinel-api"
+      - "traefik.http.services.sentinel-api.loadbalancer.server.port=8000"
+      - "traefik.http.routers.sentinel-docs.rule=Host(`${SENTINEL_DOMAIN:-infrasentineldev.duckdns.org}`) && (PathPrefix(`/docs`) || PathPrefix(`/redoc`) || PathPrefix(`/openapi.json`) || PathPrefix(`/metrics`) || PathPrefix(`/health`))"
+      - "traefik.http.routers.sentinel-docs.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.sentinel-docs.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.sentinel-docs.service=sentinel-docs"
+      - "traefik.http.services.sentinel-docs.loadbalancer.server.port=8000"
 
   # ─── Сервис Collector ───
   collector:
@@ -248,6 +264,15 @@ services:
       retries: 3
     networks:
       - sentinel-net
+      - web
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-web}"
+      - "traefik.http.routers.sentinel-grafana.rule=Host(`${SENTINEL_DOMAIN:-infrasentineldev.duckdns.org}`) && PathPrefix(`/grafana`)"
+      - "traefik.http.routers.sentinel-grafana.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.sentinel-grafana.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.sentinel-grafana.service=sentinel-grafana"
+      - "traefik.http.services.sentinel-grafana.loadbalancer.server.port=3000"
 
   # ─── pgAdmin (только профиль debug, для просмотра базы через браузер) ───
   pgadmin:
@@ -278,6 +303,15 @@ services:
       - api
     networks:
       - sentinel-net
+      - web
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-web}"
+      - "traefik.http.routers.sentinel-web.rule=Host(`${SENTINEL_DOMAIN:-infrasentineldev.duckdns.org}`)"
+      - "traefik.http.routers.sentinel-web.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.sentinel-web.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.sentinel-web.service=sentinel-web"
+      - "traefik.http.services.sentinel-web.loadbalancer.server.port=80"
 
   # ─── Node Exporter (метрики хостовой машины для Prometheus) ───
   node-exporter:
@@ -301,3 +335,6 @@ volumes:
 networks:
   sentinel-net:
     driver: bridge
+  web:
+    external: true
+    name: ${TRAEFIK_NETWORK:-web}
