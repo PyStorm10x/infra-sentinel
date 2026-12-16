@@ -193,9 +193,10 @@ class SecurityLogCollector:
     async def _process_log_file(self, filepath: Path):
         """Прочитать и обработать новые строки из файла лога.
 
-        Читается только то, что добавилось с прошлого прохода: файл открывается,
-        позиция сдвигается на уже обработанный объём байт. Это дешевле,
-        чем перечитывать auth.log целиком каждые несколько секунд.
+        При первом запуске позиция ставится в конец файла: история не
+        перечитывается, обрабатывается только то, что придёт после старта.
+        Дальше читается всё с последней сохранённой позиции. Если файл стал
+        меньше (ротация логов), читаем с начала.
         """
         if not filepath.exists():
             # Ожидаемая ситуация внутри контейнера: там нет /var/log/auth.log.
@@ -203,22 +204,27 @@ class SecurityLogCollector:
             return
 
         try:
-            current_position = filepath.stat().st_size
+            key = str(filepath)
+            current_size = filepath.stat().st_size
 
-            # Если файл стал меньше, значит он был очищен (ротация логов).
-            # Прежняя позиция теперь за концом файла, поэтому начинаем с нуля.
-            if current_position < self._last_position.get(str(filepath), 0):
-                current_position = 0
+            last = self._last_position.get(key)
+            if last is None:
+                # Первый запуск: начинаем с конца файла.
+                last = current_size
+            elif current_size < last:
+                # Файл уменьшился — это ротация, старая позиция теперь за
+                # концом файла. Начинаем с нуля.
+                last = 0
 
             # errors="replace" вместо исключения: в логе может встретиться байт
             # в не-UTF-8 кодировке, и терять из-за него весь разбор неправильно
             # — такая строка прочитается с заменой спорного символа.
             with open(filepath, encoding="utf-8", errors="replace") as f:
-                f.seek(current_position)
+                f.seek(last)
                 new_lines = f.readlines()
                 new_position = f.tell()
 
-            self._last_position[str(filepath)] = new_position
+            self._last_position[key] = new_position
 
             for line in new_lines:
                 if not line.strip():
