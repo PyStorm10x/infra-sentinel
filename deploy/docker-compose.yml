@@ -57,9 +57,7 @@ services:
 
   # ─── Сервис API (FastAPI) ───
   api:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.api
+    image: pystorm10x/infra-sentinel-api:latest
     container_name: infra-sentinel-api
     restart: unless-stopped
     # Наружу API не смотрим: доступ через Traefik (ADR-013).
@@ -111,9 +109,7 @@ services:
 
   # ─── Сервис Collector ───
   collector:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.collector
+    image: pystorm10x/infra-sentinel-collector:latest
     container_name: infra-sentinel-collector
     restart: unless-stopped
     expose:
@@ -138,9 +134,7 @@ services:
 
   # ─── Сервис Analyzer ───
   analyzer:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.analyzer
+    image: pystorm10x/infra-sentinel-analyzer:latest
     container_name: infra-sentinel-analyzer
     restart: unless-stopped
     env_file:
@@ -284,7 +278,7 @@ services:
       - "80"
     environment:
       - PGADMIN_DEFAULT_EMAIL=${PGADMIN_DEFAULT_EMAIL:-admin@sentinel.example.com}
-      - PGADMIN_DEFAULT_PASSWORD=${PGADMIN_DEFAULT_PASSWORD}
+      - PGADMIN_DEFAULT_PASSWORD=${PGADMIN_DEFAULT_PASSWORD:-pgadmin}
       - PGADMIN_ALLOW_SPECIAL_EMAIL_DOMAINS=sentinel.local
     depends_on:
       - db
