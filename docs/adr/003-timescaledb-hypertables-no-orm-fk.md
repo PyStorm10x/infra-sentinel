@@ -45,16 +45,11 @@ PRIMARY KEY (id, timestamp)
 ```python
 # Anomaly → Metric: primaryjoin (составной PK у metrics)
 metric = relationship(
-    "Metric",
-    back_populates="anomalies",
-    primaryjoin="foreign(Anomaly.metric_id) == Metric.id"
+    "Metric", back_populates="anomalies", primaryjoin="foreign(Anomaly.metric_id) == Metric.id"
 )
 
 # Incident → SecurityEvent: обычный ForeignKey (одноколоночный PK)
-raw_event = relationship(
-    "SecurityEvent",
-    back_populates="incidents"
-)
+raw_event = relationship("SecurityEvent", back_populates="incidents")
 # SQLAlchemy автоматически создаёт FK на security_events.id
 ```
 

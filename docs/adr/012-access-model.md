@@ -49,11 +49,11 @@
 ```python
 # infra_sentinel/api/routers/metrics.py
 # POST /metrics — защищен
-dependencies=PROTECTED_WRITES  # [Depends(verify_admin_key)]
+dependencies = PROTECTED_WRITES  # [Depends(verify_admin_key)]
 
-# infra_sentinel/api/routers/incidents.py  
+# infra_sentinel/api/routers/incidents.py
 # POST /{id}/acknowledge — защищен
-dependencies=[Depends(verify_admin_key)]
+dependencies = [Depends(verify_admin_key)]
 ```
 
 ### Как клиентское приложение передает ключ

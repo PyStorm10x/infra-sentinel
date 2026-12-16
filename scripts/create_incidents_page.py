@@ -156,7 +156,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({ className }) => {
   );
 """
 
-os.makedirs('/d/Dev/infra-sentinel/frontend/src/pages', exist_ok=True)
-with open('/d/Dev/infra-sentinel/frontend/src/pages/IncidentsPage.tsx', 'w', encoding='utf-8') as f:
+os.makedirs("/d/Dev/infra-sentinel/frontend/src/pages", exist_ok=True)
+with open("/d/Dev/infra-sentinel/frontend/src/pages/IncidentsPage.tsx", "w", encoding="utf-8") as f:
     f.write(content)
-print('IncidentsPage.tsx created successfully')
+print("IncidentsPage.tsx created successfully")

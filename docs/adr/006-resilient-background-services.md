@@ -43,6 +43,7 @@
 ```python
 # infra_sentinel/collector/main.py
 
+
 async def run_collectors():
     settings = Settings()
     metrics_collector = MetricsCollector(settings)
@@ -90,6 +91,7 @@ Docker healthcheck проверяет наличие файла `/tmp/*-alive`:
 
 ```python
 ALIVE_MARKER = Path("/tmp/collector-alive")
+
 
 async def _touch_alive_marker():
     while True:

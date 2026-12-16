@@ -110,11 +110,11 @@
 from infra_sentinel.core.config import settings
 
 # Доступ по группам:
-settings.database.url      # асинхронный URL
-settings.database.sync_url # синхронный (psycopg2)
-settings.chroma.url        # http://host:port
+settings.database.url  # асинхронный URL
+settings.database.sync_url  # синхронный (psycopg2)
+settings.chroma.url  # http://host:port
 settings.telegram.is_configured  # True если заполнены токен и chat_id
-settings.admin_api_key     # admin API key
+settings.admin_api_key  # admin API key
 ```
 
 ### 4. Пути к MITRE данным

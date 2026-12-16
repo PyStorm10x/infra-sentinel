@@ -58,17 +58,18 @@ class Settings(BaseSettings):
 ```python
 # Чтение из .env или переменных окружения:
 from infra_sentinel.core.config import Settings
+
 settings = Settings()
 
 # Удобный доступ (через прокси):
-settings.database.url      # "postgresql+asyncpg://..."
-settings.database.host     # "db"
-settings.chroma.host       # "chromadb"
+settings.database.url  # "postgresql+asyncpg://..."
+settings.database.host  # "db"
+settings.chroma.host  # "chromadb"
 settings.telegram.is_configured  # True/False
 
 # Плоский доступ (для тестов и гибкости):
-settings.database_url      # то же самое
-settings.admin_api_key     # "мой-секретный-ключ"
+settings.database_url  # то же самое
+settings.admin_api_key  # "мой-секретный-ключ"
 ```
 
 ### Последствия

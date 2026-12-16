@@ -7,7 +7,7 @@
 ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-**Live demo:** https://sentinel.\<domain\>
+**Live demo:** https://infrasentineldev.duckdns.org/
 
 Infra-Sentinel собирает метрики хостов и security-события, находит аномалии через
 Isolation Forest, разбирает инциденты с помощью GigaChat и контекста MITRE ATT&CK,

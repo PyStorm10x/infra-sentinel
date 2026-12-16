@@ -39,8 +39,8 @@ Collector работает постоянно. В отличие от FastAPI, �
 ```python
 from infra_sentinel.collector.security_log import PATTERNS
 
-line = 'Mar  8 09:15:00 demo sshd[23]: Accepted publickey for alex from 192.0.2.7 port 5022'
-match = PATTERNS['ssh_accepted_login'].search(line)
+line = "Mar  8 09:15:00 demo sshd[23]: Accepted publickey for alex from 192.0.2.7 port 5022"
+match = PATTERNS["ssh_accepted_login"].search(line)
 assert match is not None
 print(match.groupdict())
 ```

@@ -37,6 +37,7 @@
 ```python
 # infra_sentinel/api/deps.py
 
+
 async def verify_admin_key(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
@@ -45,7 +46,9 @@ async def verify_admin_key(
     expected = settings.admin_api_key
 
     if not x_api_key or not secrets.compare_digest(x_api_key, expected):
-        raise HTTPException(status_code=401, detail="Недействительный или отсутствующий административный API-ключ")
+        raise HTTPException(
+            status_code=401, detail="Недействительный или отсутствующий административный API-ключ"
+        )
 ```
 
 ### Что такое timing attack

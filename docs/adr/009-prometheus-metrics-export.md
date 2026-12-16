@@ -64,13 +64,16 @@ SECURITY_EVENTS_TOTAL = Counter(
     registry=REGISTRY,
 )
 # Обновление:
-SECURITY_EVENTS_TOTAL.labels(event_type="ssh_failed_login", severity="WARNING", host="server1").inc()
+SECURITY_EVENTS_TOTAL.labels(
+    event_type="ssh_failed_login", severity="WARNING", host="server1"
+).inc()
 ```
 
 #### Экспорт в Prometheus
 
 ```python
 # infra_sentinel/collector/main.py
+
 
 class _MetricsHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -83,9 +86,11 @@ class _MetricsHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+
 def _serve_metrics():
     server = HTTPServer(("0.0.0.0", 9109), _MetricsHandler)
     server.serve_forever()
+
 
 # Запуск в фоновом потоке:
 Thread(target=_serve_metrics, daemon=True).start()

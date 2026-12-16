@@ -29,7 +29,10 @@ def _embed_texts(settings: Settings, texts: list[str]) -> list[list[float]]:
         )
         result = chat.embeddings(texts=texts)
         data = result.data if hasattr(result, "data") else result.get("data", [])
-        vectors = [list(item.embedding if hasattr(item, "embedding") else item["embedding"]) for item in data]
+        vectors = [
+            list(item.embedding if hasattr(item, "embedding") else item["embedding"])
+            for item in data
+        ]
         if len(vectors) == len(texts):
             return vectors
     except Exception:
@@ -42,18 +45,14 @@ async def index_incidents() -> int:
     settings = Settings()
     factory = get_session_factory()
     async with factory() as session:
-        rows = (
-            await session.execute(select(Incident).order_by(Incident.id.asc()))
-        ).scalars().all()
+        rows = (await session.execute(select(Incident).order_by(Incident.id.asc()))).scalars().all()
     if not rows:
         logger.info("No incidents to index")
         return 0
 
     documents = [
         "\n".join(
-            part
-            for part in (row.title, row.description or "", row.explanation or "")
-            if part
+            part for part in (row.title, row.description or "", row.explanation or "") if part
         )
         for row in rows
     ]

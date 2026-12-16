@@ -56,9 +56,7 @@ async def _fetch_incidents(
         stmt = stmt.where(Incident.llm_fallback.is_(llm_fallback))
     if q:
         pattern = f"%{q}%"
-        stmt = stmt.where(
-            or_(Incident.title.ilike(pattern), Incident.description.ilike(pattern))
-        )
+        stmt = stmt.where(or_(Incident.title.ilike(pattern), Incident.description.ilike(pattern)))
     result = await session.execute(stmt)
     rows = list(result.scalars().all())
     if host:
@@ -103,9 +101,7 @@ async def stream_incidents(request: Request):
             while True:
                 if await request.is_disconnected():
                     break
-                message = await pubsub.get_message(
-                    ignore_subscribe_messages=True, timeout=15.0
-                )
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15.0)
                 if message and message.get("type") == "message":
                     data = message.get("data")
                     if isinstance(data, bytes):
@@ -314,10 +310,10 @@ async def search_incidents(
                     continue
             if numeric_ids:
                 rows = (
-                    await session.execute(
-                        select(Incident).where(Incident.id.in_(numeric_ids))
-                    )
-                ).scalars().all()
+                    (await session.execute(select(Incident).where(Incident.id.in_(numeric_ids))))
+                    .scalars()
+                    .all()
+                )
                 by_id = {row.id: row for row in rows}
                 found = [by_id[i] for i in numeric_ids if i in by_id]
     except Exception:

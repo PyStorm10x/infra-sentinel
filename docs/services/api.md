@@ -56,10 +56,7 @@ GET /api/v1/incidents?status=OPEN&limit=5 HTTP/1.1
 
 ```python
 stmt = (
-    select(Incident)
-    .where(Incident.status == "OPEN")
-    .order_by(Incident.timestamp.desc())
-    .limit(5)
+    select(Incident).where(Incident.status == "OPEN").order_by(Incident.timestamp.desc()).limit(5)
 )
 result = await session.execute(stmt)
 return result.scalars().all()
@@ -106,9 +103,9 @@ from infra_sentinel.api.main import app
 
 def test_incident_limit_has_lower_bound():
     with TestClient(app) as client:
-        response = client.get('/api/v1/incidents', params={'limit': 0})
+        response = client.get("/api/v1/incidents", params={"limit": 0})
     assert response.status_code == 422
-    assert response.json()['detail'][0]['loc'] == ['query', 'limit']
+    assert response.json()["detail"][0]["loc"] == ["query", "limit"]
 ```
 
 `TestClient` вызывает приложение без отдельного Uvicorn. Это не подмена PostgreSQL: для успешного чтения нужны тестовая БД или подмена `get_db_session` через `app.dependency_overrides`. В тестах `session.execute` асинхронный, `session.add` синхронный. Старые проверки, ожидающие `401` на чтение списка, расходятся с ADR-012: такой запрос доходит до базы.
@@ -118,7 +115,7 @@ def test_incident_limit_has_lower_bound():
 Ниже вариант расширения, **не действующий параметр**. Поле `llm_fallback` уже хранится в модели, поэтому добавлять колонку не нужно. В сигнатуру `get_incidents` можно добавить:
 
 ```python
-llm_fallback: bool | None = Query(None, description="Отбор по резервной классификации"),
+llm_fallback: bool | None = (Query(None, description="Отбор по резервной классификации"),)
 ```
 
 Перед `session.execute`:
