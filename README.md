@@ -40,10 +40,6 @@ Prometheus и Loki через единую точку входа Traefik.
 
 ![System Health](docs/screenshots/health.png)
 
-> Заглушки закоммичены через `docs/screenshots/.gitkeep`. Чтобы заменить их
-> на реальные скриншоты, откройте `https://sentinel.<domain>/dashboard`,
-> `/incidents` и `/health`, снимите full-page 1440×900 и сохраните с теми же
-> именами.
 
 ## Что умеет
 
