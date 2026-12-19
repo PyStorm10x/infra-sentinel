@@ -234,7 +234,11 @@ async def test_save_metric_persists_to_database(
     added_obj = mock_session.add.call_args[0][0]
     assert added_obj.metric_name == "test.metric"
     assert added_obj.value == 99.5
-    assert added_obj.labels == {"label": "value", "source": "collector"}
+    assert added_obj.labels == {
+        "label": "value",
+        "source": "collector",
+        "host": collector._hostname,
+    }
     mock_session.commit.assert_awaited_once()
 
 

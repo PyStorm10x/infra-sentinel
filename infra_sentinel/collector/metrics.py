@@ -40,6 +40,8 @@ class MetricsCollector:
         # чтобы не вызывать psutil.cpu_percent(interval=1) второй раз за цикл:
         # этот вызов блокирует поток на целую секунду.
         self._last_cpu_percent = 0.0
+        # Последнее показание памяти — нужно для отладочного лога цикла сбора.
+        self._last_mem_percent = 0.0
         # Суммарные счётчики сети с прошлого цикла. Нужны, чтобы вычислять
         # прирост за цикл, а не публиковать абсолютный тотал с момента старта.
         self._last_net_sent = 0
@@ -57,7 +59,10 @@ class MetricsCollector:
                 metric_name=name,
                 value=value,
                 host=self._hostname,
-                labels={**(labels or {}), "source": "collector"},
+                # host дублируется в labels, чтобы по метке можно было
+                # отфильтровать именно хост-машину и в JSON-запросах, и в
+                # Prometheus (там host — тоже label).
+                labels={**(labels or {}), "source": "collector", "host": self._hostname},
             )
             session.add(metric)
             await session.commit()
@@ -67,14 +72,16 @@ class MetricsCollector:
         """Собрать показатели процессора."""
         # interval=1 означает «измерять в течение секунды». Без этого psutil
         # вернул бы загрузку с момента предыдущего вызова, а не текущую.
-        cpu_percent = psutil.cpu_percent(interval=1)
+        # Вызов блокирует поток на секунду, поэтому уходит в отдельный поток:
+        # иначе встал бы весь event loop (см. docs/services/collector.md).
+        cpu_percent = await asyncio.to_thread(psutil.cpu_percent, interval=1.0)
         self._last_cpu_percent = cpu_percent
         await self._save_metric("cpu.percent", cpu_percent)
 
         # cpu_freq() возвращает None на некоторых системах (в контейнерах,
         # на виртуальных машинах без доступа к частоте), поэтому проверка
         # обязательна.
-        cpu_freq = psutil.cpu_freq()
+        cpu_freq = await asyncio.to_thread(psutil.cpu_freq)
         if cpu_freq:
             await self._save_metric(
                 "cpu.frequency.mhz",
@@ -84,7 +91,7 @@ class MetricsCollector:
 
         # Загрузка по каждому ядру отдельно: общая цифра может скрывать
         # ситуацию, когда одно ядро загружено на 100%, а остальные простаивают.
-        per_cpu = psutil.cpu_percent(interval=0, percpu=True)
+        per_cpu = await asyncio.to_thread(psutil.cpu_percent, interval=0, percpu=True)
         for i, pct in enumerate(per_cpu):
             await self._save_metric(
                 "cpu.percent.per_core",
@@ -95,7 +102,7 @@ class MetricsCollector:
         # Загрузка системы за 1, 5 и 15 минут. Показывает не столько занятость
         # процессора, сколько очередь задач: значение выше количества ядер
         # означает, что процессы ждут своей очереди.
-        load_avg = psutil.getloadavg()
+        load_avg = await asyncio.to_thread(psutil.getloadavg)
         for i, val in enumerate(load_avg):
             await self._save_metric(
                 "system.load_average",
@@ -105,14 +112,17 @@ class MetricsCollector:
 
     async def collect_memory(self):
         """Собрать показатели оперативной памяти и swap-раздела."""
-        vm = psutil.virtual_memory()
+        # В контексте pid: "host" и смонтированного /proc хоста (PROCFS_PATH)
+        # virtual_memory() отдаёт память всей машины, а не cgroup контейнера.
+        vm = await asyncio.to_thread(psutil.virtual_memory)
+        self._last_mem_percent = vm.percent
         # Байты переводятся в мегабайты, чтобы цифры в базе были читаемыми.
         await self._save_metric("memory.total_mb", vm.total / (1024 * 1024))
         await self._save_metric("memory.used_mb", vm.used / (1024 * 1024))
         await self._save_metric("memory.available_mb", vm.available / (1024 * 1024))
         await self._save_metric("memory.percent", vm.percent)
 
-        swap = psutil.swap_memory()
+        swap = await asyncio.to_thread(psutil.swap_memory)
         await self._save_metric("swap.total_mb", swap.total / (1024 * 1024))
         await self._save_metric("swap.used_mb", swap.used / (1024 * 1024))
         await self._save_metric("swap.percent", swap.percent)
@@ -121,9 +131,10 @@ class MetricsCollector:
         """Собрать показатели дисков: заполненность и объём ввода-вывода."""
         # all=False пропускает виртуальные и сетевые разделы, оставляя только
         # реальные блочные устройства.
-        for partition in psutil.disk_partitions(all=False):
+        partitions = await asyncio.to_thread(psutil.disk_partitions, all=False)
+        for partition in partitions:
             try:
-                usage = psutil.disk_usage(partition.mountpoint)
+                usage = await asyncio.to_thread(psutil.disk_usage, partition.mountpoint)
                 await self._save_metric(
                     "disk.usage.percent",
                     usage.percent,
@@ -140,7 +151,7 @@ class MetricsCollector:
                 logger.warning("No permission to read disk: %s", partition.mountpoint)
 
         # Счётчики ввода-вывода накопительные с момента загрузки системы.
-        io = psutil.disk_io_counters()
+        io = await asyncio.to_thread(psutil.disk_io_counters)
         if io:
             await self._save_metric("disk.read_bytes", io.read_bytes)
             await self._save_metric("disk.write_bytes", io.write_bytes)
@@ -149,7 +160,7 @@ class MetricsCollector:
 
     async def collect_network(self):
         """Собрать сетевые показатели: трафик, пакеты, ошибки, соединения."""
-        io = psutil.net_io_counters()
+        io = await asyncio.to_thread(psutil.net_io_counters)
         if io:
             await self._save_metric("network.bytes_sent", io.bytes_sent)
             await self._save_metric("network.bytes_recv", io.bytes_recv)
@@ -162,7 +173,7 @@ class MetricsCollector:
 
         # Подсчёт соединений по состояниям TCP. kind="inet" означает
         # «только IP-соединения», без UNIX-сокетов.
-        connections = psutil.net_connections(kind="inet")
+        connections = await asyncio.to_thread(psutil.net_connections, kind="inet")
         conn_counts = {"established": 0, "listen": 0, "time_wait": 0, "close_wait": 0}
         for conn in connections:
             if conn.status in conn_counts:
@@ -186,6 +197,13 @@ class MetricsCollector:
             await self.collect_memory()
             await self.collect_disk()
             await self.collect_network()
+            # Временный отладочный лог: по нему в `docker compose logs collector`
+            # видно, что собираются именно показатели хоста, а не контейнера.
+            logger.info(
+                "Collected host metrics: CPU=%.1f%%, MEM=%.1f%%",
+                self._last_cpu_percent,
+                self._last_mem_percent,
+            )
             logger.info("One collection cycle completed")
         except Exception:
             logger.exception("Error during collection cycle")

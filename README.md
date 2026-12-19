@@ -5,6 +5,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?logo=docker&logoColor=white)
+![Эффективность](https://img.shields.io/badge/GigaChat_расход-~150k_токенов/сутки-10b981)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 **Live demo:** https://infrasentineldev.duckdns.org/

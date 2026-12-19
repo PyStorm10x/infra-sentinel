@@ -50,6 +50,36 @@ logger = logging.getLogger("infra-sentinel.analyzer.llm")
 # таблицу инцидентов без подключения к базе данных.
 incident_logger = logging.getLogger("infra-sentinel.incidents")
 
+# Модель GigaChat для разбора событий. GigaChat-2 — Lite-тариф: для
+# классификации событий и выбора техники MITRE её качества достаточно,
+# а расход квоты существенно ниже, чем у Pro/Max.
+GIGACHAT_MODEL = "GigaChat-2"
+
+# Системная инструкция для разбора события. На английском намеренно: модель
+# лучше следует формату ответа на языке, на котором обучалась активнее.
+# Держим её короткой — она уходит в каждый запрос и составляет основную
+# статью расхода токенов GigaChat.
+SYSTEM_PROMPT = """You are a SOC analyst. Classify the security event, rate its severity and identify the MITRE ATT&CK technique.
+
+Return ONLY a valid JSON object (no markdown, no extra text):
+{
+  "incident_type": "slug, e.g. brute_force, unauthorized_access, privilege_escalation",
+  "severity": "LOW|MEDIUM|HIGH|CRITICAL",
+  "mitre_technique_id": "valid MITRE ID (e.g. T1110) or 'unknown'",
+  "title": "краткий заголовок инцидента на русском",
+  "recommended_action": "конкретное действие на русском, до 50 слов",
+  "explanation": "обоснование на русском, до 150 слов"
+}
+
+Rules:
+- explanation <= 150 words; recommended_action <= 50 words.
+- Respond in Russian. Keep technical identifiers in English exactly as given: mitre_technique_id, severity values, incident_type slugs, metric names, host names, IP addresses."""
+
+# Типы событий, которые при уровне INFO не несут признаков инцидента.
+# Для них LLM-разбор не запускается: инцидент создаётся сразу, с пометкой
+# llm_fallback=True. Это экономит запросы к GigaChat (и эмбеддингам RAG).
+TRIVIAL_EVENTS = {"session_opened", "sudo_command", "ssh_accepted_login"}
+
 # Запасной разбор на случай недоступности нейросети. Применяется, когда
 # GigaChat не отвечает или вернул ответ, не проходящий проверку схемы.
 # Значение llm_fallback в инциденте выставляется именно по incident_type
@@ -266,9 +296,9 @@ class LLMIncidentAgent:
     ) -> list[dict]:
         """Найти в ChromaDB техники MITRE ATT&CK, близкие по смыслу к запросу.
 
-        top_k — сколько ближайших совпадений вернуть. Три подобрано как компромисс:
-        лишние выдержки в промпте размывают ответ модели, а слишком мало лишает
-        её вариантов для нетипичных событий.
+        top_k — сколько ближайших совпадений вернуть. Два — компромисс между
+        качеством и расходом токенов: лишние выдержки размывают ответ модели
+        и раздувают промпт.
         """
         try:
             # Убеждаемся, что база наполнена: поиск по пустой коллекции
@@ -330,53 +360,35 @@ class LLMIncidentAgent:
                 credentials=self.settings.gigachat.auth_key,
                 scope=self.settings.gigachat.scope,
                 verify_ssl_certs=self.settings.gigachat.verify_ssl,
+                # Явно фиксируем Lite-модель: без этого используется дефолт SDK,
+                # который может отличаться между версиями библиотеки и тарифами.
+                model=GIGACHAT_MODEL,
             )
 
             # Контекст из RAG укладывается в текст по одной строке на технику.
             # Описание обрезается до 200 символов: полные описания ATT&CK
             # длинные, а раздувать промпт незачем — модели нужен смысл,
             # а не весь текст статьи.
-            mitre_context_text = (
-                "\n".join(
-                    f"- {t['id']} ({t.get('tactic', 'unknown')}): {t['name']} — {t['description'][:200]}..."
-                    for t in mitre_context
-                )
-                or "No relevant MITRE techniques found."
+            context_lines = [
+                f"- {t['id']} ({t.get('tactic', 'unknown')}): {t['name']} — {t['description'][:200]}..."
+                for t in mitre_context
+            ]
+            # Если суммарный контекст всё же разросся (необычно длинные
+            # описания), оставляем только первую — самую близкую — технику.
+            # Это страховка от раздувания промпта.
+            if sum(len(line) for line in context_lines) > 1500:
+                context_lines = context_lines[:1]
+            mitre_context_text = "\n".join(context_lines) or "No relevant MITRE techniques found."
+
+            # Инструкция (SYSTEM_PROMPT) вынесена в константу, чтобы её длину
+            # можно было измерить и держать под контролем. В запрос добавляются
+            # только текст события и найденный RAG-контекст.
+            prompt = (
+                f"{SYSTEM_PROMPT}\n\n"
+                f"Event: {event_text}\n\n"
+                f"Relevant MITRE ATT&CK techniques:\n{mitre_context_text}"
             )
 
-            # Двойные фигурные скобки {{ }} в f-строке нужны, чтобы вывести
-            # литеральные скобки JSON, а не подстановить значение переменной.
-            prompt = f"""You are a cybersecurity incident analyst. Analyze the following security event and provide a structured assessment.
-
-Event: {event_text}
-
-Relevant MITRE ATT&CK techniques for context:
-{mitre_context_text}
-
-Return your analysis as a STRICT JSON object with these exact fields:
-{{
-  "incident_type": "type of incident (e.g., brute_force, unauthorized_access, privilege_escalation)",
-  "severity": "LOW|MEDIUM|HIGH|CRITICAL",
-  "mitre_technique_id": "MITRE technique ID (e.g., T1110) or 'unknown'",
-  "title": "краткий заголовок инцидента на русском",
-  "recommended_action": "specific recommended action",
-  "explanation": "brief explanation of the analysis"
-}}
-
-Rules:
-- Return ONLY valid JSON, no markdown, no extra text
-- severity must be one of: LOW, MEDIUM, HIGH, CRITICAL
-- mitre_technique_id must be a valid MITRE ID or 'unknown'
-
-IMPORTANT — language rules for your response:
-- Respond in Russian (ru).
-- Fields title, description, explanation, recommended_action MUST be in Russian.
-- Technical identifiers MUST stay in English exactly as given:
-  mitre_technique_id (e.g. "T1110"), severity values (LOW/MEDIUM/HIGH/CRITICAL),
-  incident_type slugs (e.g. "brute_force"), metric names (e.g. "cpu.percent"),
-  host names, IP addresses.
-- Do not translate, transliterate, or re-case technical identifiers.
-"""
 
             response = chat.chat(
                 {"messages": [{"role": "user", "content": prompt}]},
@@ -427,6 +439,7 @@ IMPORTANT — language rules for your response:
         analysis: dict,
         source_event=None,
         source_anomaly=None,
+        llm_fallback: bool | None = None,
     ) -> Incident:
         """Сохранить результат разбора как запись инцидента.
 
@@ -448,12 +461,18 @@ IMPORTANT — language rules for your response:
             status="OPEN",
             raw_event_id=source_event.id if source_event else None,
             anomaly_id=source_anomaly.id if source_anomaly else None,
-            # Признак запасного разбора выставляется по значению incident_type:
-            # "unclassified" встречается только в FALLBACK_INCIDENT.
+            # Признак запасного разбора по умолчанию выставляется по значению
+            # incident_type: "unclassified" встречается только в
+            # FALLBACK_INCIDENT. Явное значение передаётся, когда инцидент
+            # создан без LLM намеренно (например, для тривиального события).
             llm_fallback=(
-                analysis.get("incident_type") == "unclassified"
-                if isinstance(analysis, dict)
-                else False
+                llm_fallback
+                if llm_fallback is not None
+                else (
+                    analysis.get("incident_type") == "unclassified"
+                    if isinstance(analysis, dict)
+                    else False
+                )
             ),
         )
         session.add(incident)
@@ -473,6 +492,36 @@ IMPORTANT — language rules for your response:
         except Exception:
             logger.exception("Failed to publish incident to Redis Pub/Sub")
         return incident
+
+    async def _create_fallback_incident(
+        self,
+        session: AsyncSession,
+        event: SecurityEvent,
+        *,
+        incident_type: str,
+        severity: str,
+        explanation: str,
+    ) -> Incident:
+        """Создать инцидент без обращения к нейросети.
+
+        Используется для тривиальных событий, где LLM-разбор не нужен.
+        Инцидент всё равно сохраняется в БД и помечается llm_fallback=True,
+        чтобы отличить его от инцидентов, разобранных моделью.
+        """
+        analysis = {
+            "incident_type": incident_type,
+            "severity": severity,
+            "mitre_technique_id": "unknown",
+            "title": f"[{severity}] {incident_type}",
+            "recommended_action": "Действий не требуется.",
+            "explanation": explanation,
+        }
+        return await self._create_incident(
+            session,
+            analysis,
+            source_event=event,
+            llm_fallback=True,
+        )
 
     @staticmethod
     def _emit_incident_log(incident: Incident) -> None:
@@ -555,11 +604,26 @@ IMPORTANT — language rules for your response:
         они дают достаточно смысла для поиска похожих техник.
         """
         async with self._session_factory() as session:
+            # Тривиальные INFO-события не требуют нейросети: инцидент
+            # создаётся сразу, без запроса эмбеддингов в RAG и без GigaChat.
+            if (
+                getattr(event, "severity", None) == "INFO"
+                and getattr(event, "event_type", None) in TRIVIAL_EVENTS
+            ):
+                await self._create_fallback_incident(
+                    session,
+                    event,
+                    incident_type="info_event",
+                    severity="LOW",
+                    explanation="Тривиальное событие, LLM-анализ не требуется",
+                )
+                return
+
             # Ищем релевантные техники MITRE ATT&CK.
             mitre_context = await self._search_mitre_rag(
                 session,
                 f"{event.event_type} {event.raw_log}",
-                top_k=3,
+                top_k=2,
             )
 
             # Разбираем нейросетью с найденным контекстом.
@@ -583,7 +647,7 @@ IMPORTANT — language rules for your response:
             mitre_context = await self._search_mitre_rag(
                 session,
                 f"anomaly metric={anomaly.metric_name} value={anomaly.value} score={anomaly.score}",
-                top_k=3,
+                top_k=2,
             )
 
             # Если у аномалии нет описания, формируется текстовое по шаблону.

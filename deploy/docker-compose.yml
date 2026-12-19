@@ -112,6 +112,8 @@ services:
     image: pystorm10x/infra-sentinel-collector:latest
     container_name: infra-sentinel-collector
     restart: unless-stopped
+    # Критично: psutil должен видеть процессы и CPU хоста, а не контейнера.
+    pid: "host"
     expose:
       - "9109"
     env_file:
@@ -122,12 +124,17 @@ services:
     environment:
       - DATABASE_URL=postgresql+asyncpg://${DATABASE_USER:-sentinel}:${DATABASE_PASSWORD:-sentinel_pass}@db:5432/${DATABASE_NAME:-sentinel}
       - REDIS_URL=redis://redis:6379/0
+      # psutil читает procfs по этому пути — так он видит /proc хоста,
+      # а не изолированное дерево процессов контейнера.
+      - PROCFS_PATH=/host/proc
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
     volumes:
+      # /proc хоста только для чтения: источник CPU/RAM/диск/сеть.
+      - /proc:/host/proc:ro
       - /var/log:/var/log:ro
     networks:
       - sentinel-net
