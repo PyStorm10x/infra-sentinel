@@ -622,26 +622,58 @@ class LLMIncidentAgent:
 
     # ─── Агрегация событий ───
 
-    async def _get_aggregated_events(self, session: AsyncSession, window_minutes: int = 10) -> list:
-        """Получить WARNING-события, сгруппированные по (event_type, source_ip).
+    async def _compute_adaptive_window(self, session: AsyncSession) -> int:
+        """Вычислить оптимальное окно на основе частоты событий.
 
-        Вместо обработки каждого события отдельно, группируем похожие:
-        - ssh_failed_login с одного IP за 10 минут = 1 агрегированное событие
-        - ssh_invalid_user с одного IP за 10 минут = 1 агрегированное событие
-
-        Возвращает список строк: {event_type, source_ip, cnt, first_id, last_ts}.
-
-        Группы, для которых за последний час уже создан инцидент с этим IP
-        в описании, исключаются на уровне SQL: в инцидент ссылается только
-        первое событие группы (raw_event_id), остальные остаются
-        «необработанными» и без этой проверки попадали бы в выборку снова.
+        Таблица решений:
+          ≥ 20 событий/10мин → 5 мин  (быстрая реакция при высокой атаке)
+          ≥ 5 событий/10мин  → 15 мин (баланс)
+          ≥ 2 событий/10мин  → 30 мин (терпеливая агрегация)
+          иначе              → 60 мин (максимальная экономия)
         """
-        cutoff = datetime.now(UTC) - timedelta(minutes=window_minutes)
-        logger.info("Aggregation query: cutoff=%s", cutoff)
+        cutoff = datetime.now(UTC) - timedelta(minutes=10)
+        stmt = text("""
+            SELECT COUNT(*) FROM security_events
+            WHERE timestamp > :cutoff AND severity = 'WARNING'
+              AND id NOT IN (
+                  SELECT DISTINCT raw_event_id FROM incidents
+                  WHERE raw_event_id IS NOT NULL
+              )
+        """).bindparams(cutoff=cutoff)
+        result = await session.execute(stmt)
+        recent_count = result.scalar() or 0
 
-        # Запрос: группировка по event_type + source_ip.
-        # Используем алиас se для security_events, чтобы избежать неоднозначности
-        # в условии NOT EXISTS.
+        if recent_count >= 20:
+            return 5
+        elif recent_count >= 5:
+            return 15
+        elif recent_count >= 2:
+            return 30
+        else:
+            return 60
+
+    async def _get_aggregated_events(
+        self, session: AsyncSession, window_minutes: int | None = None
+    ) -> list:
+        """Адаптивная агрегация: окно зависит от частоты событий.
+
+        Если window_minutes не передан — вычисляем динамически.
+        """
+        if window_minutes is None:
+            window_minutes = await self._compute_adaptive_window(session)
+
+        min_count = self.settings.aggregation_min_count
+        max_group = self.settings.aggregation_max_group_size
+        cutoff = datetime.now(UTC) - timedelta(minutes=window_minutes)
+
+        logger.info(
+            "Aggregation query: window=%d min, min_count=%d, max_group=%d, cutoff=%s",
+            window_minutes,
+            min_count,
+            max_group,
+            cutoff,
+        )
+
         stmt = text("""
             SELECT se.event_type,
                    se.source_ip::text AS source_ip,
@@ -659,16 +691,31 @@ class LLMIncidentAgent:
               AND NOT EXISTS (
                   SELECT 1 FROM incidents i
                   WHERE i.created_at > NOW() - INTERVAL '1 hour'
-                    AND i.description LIKE 'Обнаружено % попыток ' || se.event_type || ' с IP ' || se.source_ip::text || '%'
+                    AND i.description LIKE 'Обнаружено % попыток '
+                        || se.event_type || ' с IP '
+                        || se.source_ip::text || '%'
               )
             GROUP BY se.event_type, se.source_ip::text
-            HAVING COUNT(*) >= 1
+            HAVING COUNT(*) >= :min_count
             ORDER BY cnt DESC
-            LIMIT 50
-        """).bindparams(cutoff=cutoff)
+            LIMIT :max_group
+        """).bindparams(
+            cutoff=cutoff,
+            min_count=min_count,
+            max_group=max_group,
+        )
 
         result = await session.execute(stmt)
         rows = result.fetchall()
+
+        # Метрики эффективности
+        if rows:
+            total_events = sum(r.cnt for r in rows)
+            exp.INCIDENTS_AGGREGATED_EVENTS.labels(
+                window=str(window_minutes), min_count=str(min_count)
+            ).inc(total_events)
+            exp.INCIDENTS_AGGREGATED_GROUPS.inc(len(rows))
+
         logger.info("Aggregation returned %d groups", len(rows))
         return rows
 
@@ -716,6 +763,13 @@ class LLMIncidentAgent:
             source_ip,
             count,
         )
+
+        if count < self.settings.aggregation_min_count:
+            # Одиночные события идут старым путём
+            event = await session.get(SecurityEvent, first_id)
+            if event:
+                await self.process_security_event(event)
+            return
 
         # Получаем первое событие для контекста
         event = await session.get(SecurityEvent, first_id)
@@ -842,7 +896,7 @@ class LLMIncidentAgent:
                     # WARNING-события (SSH brute-force и т.п.) обрабатываются
                     # агрегированно: одна группа (event_type, source_ip) за
                     # окно 10 минут = один запрос к GigaChat вместо N.
-                    aggregated = await self._get_aggregated_events(session, window_minutes=10)
+                    aggregated = await self._get_aggregated_events(session)
                     logger.info("Aggregated events count: %d", len(aggregated))
                     for agg_event in aggregated:
                         await self.process_aggregated_event(session, agg_event)

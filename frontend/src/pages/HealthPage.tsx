@@ -1,9 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import axios from 'axios'
 import { S } from '../i18n/strings'
 import { formatRelative } from '../lib/format'
-import { api } from '../services/api'
+import { api, fetchEmbeddingProvider, setEmbeddingProvider } from '../services/api'
 import type { StatusResponse } from '../services/api'
-import { Card, CardSkeleton, ErrorState } from '../components/ui'
+import { Card, CardSkeleton, ErrorState, Toast } from '../components/ui'
 import styles from '../styles/app.module.css'
 
 type HealthStatus = 'ok' | 'degraded' | 'fail' | 'disabled'
@@ -69,11 +71,48 @@ function HealthCard({
 }
 
 export function HealthPage() {
+  const [toast, setToast] = useState('')
+
   const statusQ = useQuery({
     queryKey: ['status'],
     queryFn: async () => (await api.get<StatusResponse>('/status')).data,
     refetchInterval: 15000,
   })
+
+  const embedderQ = useQuery({
+    queryKey: ['embedding-provider'],
+    queryFn: async () => (await fetchEmbeddingProvider()).data,
+    refetchInterval: 30000,
+  })
+
+  const handleAuthError = (err: unknown) => {
+    if (axios.isAxiosError(err) && err.response?.status === 401) {
+      setToast('Требуется административный API-ключ')
+    }
+  }
+
+  const switchEmbedder = useMutation({
+    mutationFn: async (provider: 'gigachat' | 'local') =>
+      setEmbeddingProvider({
+        provider,
+        model: 'intfloat/multilingual-e5-large',
+      }),
+    onSuccess: (_data, provider) => {
+      void embedderQ.refetch()
+      setToast(
+        provider === 'local'
+          ? 'Переключено на локальные эмбеддинги'
+          : 'Переключено на GigaChat',
+      )
+    },
+    onError: handleAuthError,
+  })
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(''), 3500)
+    return () => clearTimeout(timer)
+  }, [toast])
 
   if (statusQ.isLoading) {
     return (
@@ -120,12 +159,58 @@ export function HealthPage() {
         />
       </div>
 
+      {embedderQ.data && (
+        <Card title="Embedding Provider">
+          <div
+            className={styles.row}
+            style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+          >
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>
+                {embedderQ.data.provider === 'local' ? '🏠 Local' : '☁️ GigaChat'}
+              </div>
+              <div className={styles.dim} style={{ marginTop: 4 }}>
+                Model: {embedderQ.data.model} · Dim: {embedderQ.data.dimension}
+              </div>
+            </div>
+            <div className={styles.row}>
+              <button
+                type="button"
+                className={`${styles.button} ${
+                  embedderQ.data.provider === 'gigachat' ? styles.buttonActive : ''
+                }`}
+                onClick={() => switchEmbedder.mutate('gigachat')}
+                disabled={
+                  switchEmbedder.isPending || embedderQ.data.provider === 'gigachat'
+                }
+              >
+                GigaChat
+              </button>
+              <button
+                type="button"
+                className={`${styles.button} ${
+                  embedderQ.data.provider === 'local' ? styles.buttonActive : ''
+                }`}
+                onClick={() => switchEmbedder.mutate('local')}
+                disabled={
+                  switchEmbedder.isPending || embedderQ.data.provider === 'local'
+                }
+              >
+                Local
+              </button>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card>
         <div className={styles.dim}>
           collector_last_seen: {st.collector_last_seen ?? '—'} · analyzer_last_seen:{' '}
           {st.analyzer_last_seen ?? '—'}
         </div>
       </Card>
+
+      <Toast message={toast} onClose={() => setToast('')} />
     </div>
   )
 }

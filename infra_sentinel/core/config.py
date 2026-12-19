@@ -103,6 +103,11 @@ class Settings(BaseSettings):
     )
     mitre_data_path: str = Field(default="/app/data/mitre", alias="MITRE_DATA_PATH")
 
+    # ─── Агрегация событий ───
+    aggregation_window_minutes: int = Field(default=30, alias="AGGREGATION_WINDOW_MINUTES")
+    aggregation_min_count: int = Field(default=2, alias="AGGREGATION_MIN_COUNT")
+    aggregation_max_group_size: int = Field(default=100, alias="AGGREGATION_MAX_GROUP_SIZE")
+
     # ─── Окружение ───
     environment: Literal["development", "staging", "production"] = Field(
         default="development", alias="ENVIRONMENT"

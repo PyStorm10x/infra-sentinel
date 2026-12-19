@@ -390,6 +390,7 @@ async def test_run_finds_events_without_incidents(agent: LLMIncidentAgent) -> No
     mock_session = AsyncMock()
     mock_result = MagicMock()
     mock_result.scalars.return_value.all.return_value = [mock_event]
+    mock_result.scalar.return_value = 0  # адаптивное окно: нет свежих WARNING-событий
     mock_session.execute = AsyncMock(return_value=mock_result)
 
     mock_session_factory_ctx = AsyncMock()
@@ -523,14 +524,14 @@ async def test_process_aggregated_event_creates_single_incident(agent: LLMIncide
 
 
 @pytest.mark.asyncio
-async def test_process_aggregated_event_single_event_uses_unified_path(
+async def test_process_aggregated_event_below_min_count_uses_regular_path(
     agent: LLMIncidentAgent,
 ) -> None:
-    """Группа из одного события идёт через единый путь агрегации."""
+    """Группа меньше aggregation_min_count идёт старым путём через process_security_event."""
     mock_agg_event = MagicMock()
     mock_agg_event.event_type = "ssh_failed_login"
     mock_agg_event.source_ip = "192.168.1.100"
-    mock_agg_event.cnt = 1
+    mock_agg_event.cnt = 1  # < aggregation_min_count (2)
     mock_agg_event.first_id = 1
 
     mock_event = MagicMock(spec=["id", "event_type", "raw_log"])
@@ -540,41 +541,15 @@ async def test_process_aggregated_event_single_event_uses_unified_path(
 
     mock_session = AsyncMock()
     mock_session.get = AsyncMock(return_value=mock_event)
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = None  # инцидента ещё нет
-    mock_session.execute = AsyncMock(return_value=mock_result)
-
-    mock_incident = MagicMock()
-    mock_incident.id = 8
-    mock_incident.severity = "LOW"
 
     with (
-        patch.object(agent, "_search_mitre_rag", new_callable=AsyncMock, return_value=[]),
-        patch.object(
-            agent,
-            "_analyze_with_llm",
-            new_callable=AsyncMock,
-            return_value={
-                "incident_type": "brute_force",
-                "severity": "LOW",
-                "mitre_technique_id": "T1110",
-                "recommended_action": "Block IP",
-                "explanation": "Single failed login",
-            },
-        ) as mock_analyze,
-        patch.object(
-            agent, "_create_incident", new_callable=AsyncMock, return_value=mock_incident
-        ) as mock_create,
-        patch.object(agent, "_send_telegram_alert", new_callable=AsyncMock),
+        patch.object(agent, "process_security_event", new_callable=AsyncMock) as mock_process,
+        patch.object(agent, "_analyze_with_llm", new_callable=AsyncMock) as mock_analyze,
     ):
         await agent.process_aggregated_event(mock_session, mock_agg_event)
 
-    mock_analyze.assert_awaited_once()
-    mock_create.assert_awaited_once()
-    create_kwargs = mock_create.call_args.kwargs
-    assert "Обнаружена 1 попытка" in create_kwargs["description"]
-    assert "192.168.1.100" in create_kwargs["description"]
-    assert create_kwargs["source_event"] is mock_event
+    mock_process.assert_awaited_once_with(mock_event)
+    mock_analyze.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -605,6 +580,35 @@ async def test_process_aggregated_event_skips_existing_incident(
 
     mock_analyze.assert_not_awaited()
     mock_create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_compute_adaptive_window(agent: LLMIncidentAgent) -> None:
+    """Адаптивное окно выбирается по частоте событий."""
+    mock_session = AsyncMock()
+    mock_result = MagicMock()
+
+    # Тест: 25 событий → окно 5 мин
+    mock_result.scalar.return_value = 25
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
+    window = await agent._compute_adaptive_window(mock_session)
+    assert window == 5
+
+    # Тест: 10 событий → окно 15 мин
+    mock_result.scalar.return_value = 10
+    window = await agent._compute_adaptive_window(mock_session)
+    assert window == 15
+
+    # Тест: 3 события → окно 30 мин
+    mock_result.scalar.return_value = 3
+    window = await agent._compute_adaptive_window(mock_session)
+    assert window == 30
+
+    # Тест: 0 событий → окно 60 мин
+    mock_result.scalar.return_value = 0
+    window = await agent._compute_adaptive_window(mock_session)
+    assert window == 60
 
 
 @pytest.mark.asyncio

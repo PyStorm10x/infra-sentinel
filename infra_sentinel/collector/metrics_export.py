@@ -134,3 +134,17 @@ COLLECTOR_UP = Gauge(
     labelnames=[HOST_LABEL],
     registry=REGISTRY,
 )
+
+# ─── Метрики агрегации событий ───
+INCIDENTS_AGGREGATED_EVENTS = Counter(
+    "incidents_aggregated_events_total",
+    "Событий обработано через агрегацию",
+    labelnames=["window", "min_count"],
+    registry=REGISTRY,
+)
+
+INCIDENTS_AGGREGATED_GROUPS = Counter(
+    "incidents_aggregated_groups_total",
+    "Количество агрегированных групп (один инцидент на группу)",
+    registry=REGISTRY,
+)

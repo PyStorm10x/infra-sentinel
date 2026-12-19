@@ -117,6 +117,20 @@ export interface SemanticSearchResponse {
   results: Incident[]
 }
 
+export interface EmbeddingProviderInfo {
+  provider: 'gigachat' | 'local'
+  model: string
+  dimension: number
+}
+
+export const fetchEmbeddingProvider = () =>
+  api.get<EmbeddingProviderInfo>('/settings/embedding-provider')
+
+export const setEmbeddingProvider = (data: {
+  provider: 'gigachat' | 'local'
+  model: string
+}) => api.post('/settings/embedding-provider', data)
+
 export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
 export const DEMO_API_KEY = import.meta.env.VITE_DEMO_API_KEY ?? ''
 
