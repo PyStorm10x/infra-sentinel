@@ -389,7 +389,6 @@ class LLMIncidentAgent:
                 f"Relevant MITRE ATT&CK techniques:\n{mitre_context_text}"
             )
 
-
             response = chat.chat(
                 {"messages": [{"role": "user", "content": prompt}]},
             )
