@@ -10,6 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy project metadata and install Python dependencies
 COPY pyproject.toml README.md ./
+
+# Обновить корневые CA-сертификаты для подключения к GigaChat
+RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
+
 # CPU-only PyTorch: экономит ~2 ГБ в образе. sentence-transformers требует torch,
 # но нам не нужна CUDA — сервер без GPU.
 RUN pip install --no-cache-dir \
