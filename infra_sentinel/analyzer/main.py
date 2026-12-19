@@ -8,14 +8,21 @@ Analyzer — второй фоновый процесс системы. Он н�
 
 Обе задачи работают в одном контейнере, но не зависят друг от друга: если
 нейросеть недоступна, поиск аномалий продолжает работать.
+
+При старте проверяется доступность GigaChat: если квота исчерпана (HTTP 402)
+или сервис недоступен, автоматически переключаемся на локальные эмбеддинги
+(sentence-transformers). Это гарантирует работу RAG без ручного вмешательства.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 from contextlib import suppress
 from pathlib import Path
+
+import httpx
 
 from infra_sentinel.analyzer.anomaly_detector import AnomalyDetector
 from infra_sentinel.analyzer.llm_agent import LLMIncidentAgent
@@ -41,14 +48,75 @@ async def _touch_alive_marker() -> None:
         await asyncio.sleep(10)
 
 
+async def _check_gigachat_and_fallback(settings: Settings) -> None:
+    """Проверить доступность GigaChat и переключиться на local при сбое.
+
+    Логика:
+    - Если embedding_provider уже "local" — проверка не нужна.
+    - Если "gigachat" — делаем тестовый запрос к OAuth-эндпоинту.
+      - 402 → квота embeddings/chat исчерпана → fallback.
+      - Сетевая ошибка / таймаут → GigaChat недоступен → fallback.
+      - 200 → всё ок, оставляем GigaChat.
+    """
+    if settings.embedding_provider != "gigachat":
+        return
+
+    if not settings.gigachat.auth_key:
+        logger.warning("GigaChat auth key is empty, switching to local embeddings")
+        settings.embedding_provider = "local"
+        return
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0, verify=settings.gigachat.verify_ssl) as client:
+            resp = await client.post(
+                "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
+                headers={
+                    "Authorization": f"Basic {settings.gigachat.auth_key}",
+                    "RqUID": "analyzer-startup-check",
+                },
+                data={"scope": settings.gigachat.scope},
+            )
+            if resp.status_code == 402:
+                logger.warning(
+                    "GigaChat returned 402 (quota exhausted), switching to local embeddings (%s)",
+                    settings.local_embedding_model,
+                )
+                settings.embedding_provider = "local"
+            elif resp.status_code >= 500:
+                logger.warning(
+                    "GigaChat returned %d, switching to local embeddings",
+                    resp.status_code,
+                )
+                settings.embedding_provider = "local"
+            else:
+                logger.info(
+                    "GigaChat is available (HTTP %d), keeping it as primary", resp.status_code
+                )
+    except httpx.TimeoutException:
+        logger.warning("GigaChat timeout, switching to local embeddings")
+        settings.embedding_provider = "local"
+    except httpx.RequestError as e:
+        logger.warning("GigaChat unavailable (%s), switching to local embeddings", e)
+        settings.embedding_provider = "local"
+
+
 async def run_analyzer():
     """Запустить детектор аномалий и агента разбора параллельно."""
     settings = Settings()
 
+    # Автопереключение на локальные эмбеддинги при недоступности GigaChat.
+    # Это нужно и для analyzer (LLM-разбор инцидентов), и для RAG-поиска
+    # техник MITRE — без эмбеддингов оба пути не работают.
+    await _check_gigachat_and_fallback(settings)
+
     detector = AnomalyDetector(settings)
     agent = LLMIncidentAgent(settings)
 
-    logger.info("Starting Analyzer service...")
+    logger.info(
+        "Starting Analyzer service (embedder=%s, model=%s)...",
+        settings.embedding_provider,
+        settings.local_embedding_model,
+    )
 
     with suppress(OSError):
         ALIVE_MARKER.touch()
@@ -65,6 +133,15 @@ async def run_analyzer():
 
 def main():
     """Точка входа сервиса analyzer."""
+
+    # Graceful shutdown: Docker отправляет SIGTERM при `docker stop`,
+    # давая 10 секунд на завершение. Превращаем его в KeyboardInterrupt,
+    # который уже обрабатывается ниже.
+    def _handle_sigterm(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+
     try:
         asyncio.run(run_analyzer())
     except KeyboardInterrupt:

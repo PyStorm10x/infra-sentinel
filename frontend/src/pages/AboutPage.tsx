@@ -393,50 +393,54 @@ export function AboutPage() {
 
       {/* ─── 2. Технологии (слева) + Возможности (справа) — две колонки ─── */}
       <div className={styles.aboutTwoCol}>
-        {/* ─── Технологии по слоям (бейджи → модалка) ─── */}
-        <Card title={S.aboutTechLayers}>
-          <div className={styles.aboutLayers}>
-            {LAYERS.map((layer) => (
-              <div key={layer.name} className={styles.aboutLayer}>
-                <div className={styles.aboutLayerName}>{layer.name}</div>
-                <div className={styles.badgeList}>
-                  {layer.items.map((t) => (
-                    <button
-                      key={t.label}
-                      type="button"
-                      className={`${styles.techBadge} ${styles.techBadgeBtn}`}
-                      onClick={() => setActiveTech(t)}
-                      aria-label={`${t.label}: ${S.techRoleTitle}`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
+        {/* Левая колонка: технологии по слоям (бейджи → модалка) */}
+        <div className={styles.aboutCol}>
+          <Card title={S.aboutTechLayers}>
+            <div className={styles.aboutLayers}>
+              {LAYERS.map((layer) => (
+                <div key={layer.name} className={styles.aboutLayer}>
+                  <div className={styles.aboutLayerName}>{layer.name}</div>
+                  <div className={styles.badgeList}>
+                    {layer.items.map((t) => (
+                      <button
+                        key={t.label}
+                        type="button"
+                        className={`${styles.techBadge} ${styles.techBadgeBtn}`}
+                        onClick={() => setActiveTech(t)}
+                        aria-label={`${t.label}: ${S.techRoleTitle}`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        </Card>
+              ))}
+            </div>
+          </Card>
+        </div>
 
-        {/* ─── Возможности: карточки → модалка (паттерн HealthPage) ─── */}
-        <Card title={S.aboutFeatures}>
-          <div className={styles.dim} style={{ marginBottom: 10 }}>
-            {S.aboutFeaturesHint}
-          </div>
-          <div className={styles.infoGrid}>
-            {FEATURES.map((f, i) => (
-              <InfoCard
-                key={f.title}
-                title={f.title}
-                short={f.short}
-                index={i}
-                onClick={() => setActiveFeature(f)}
-              />
-            ))}
-          </div>
-        </Card>
+        {/* Правая колонка: возможности (карточки → модалка, паттерн HealthPage) */}
+        <div className={styles.aboutCol}>
+          <Card title={S.aboutFeatures}>
+            <div className={styles.dim} style={{ marginBottom: 10 }}>
+              {S.aboutFeaturesHint}
+            </div>
+            <div className={styles.infoGrid}>
+              {FEATURES.map((f, i) => (
+                <InfoCard
+                  key={f.title}
+                  title={f.title}
+                  short={f.short}
+                  index={i}
+                  onClick={() => setActiveFeature(f)}
+                />
+              ))}
+            </div>
+          </Card>
+        </div>
       </div>
 
-      {/* ─── 4. ADR: карточки → модалка Контекст/Решение/Что даёт ─── */}
+      {/* ─── 3. ADR: карточки → модалка Контекст/Решение/Что даёт ─── */}
       <Card title={S.aboutAdr}>
         <div className={styles.dim} style={{ marginBottom: 10 }}>
           {S.aboutAdrHint}
@@ -455,7 +459,7 @@ export function AboutPage() {
         </div>
       </Card>
 
-      {/* ─── 5. Ссылки ─── */}
+      {/* ─── 4. Ссылки ─── */}
       <Card title={S.aboutLinksTitle}>
         <div className={styles.linkGrid}>
           <a
@@ -483,7 +487,7 @@ export function AboutPage() {
         </div>
       </Card>
 
-      {/* ─── 6. Футер со сборкой ─── */}
+      {/* ─── 5. Футер со сборкой ─── */}
       <div className={styles.aboutFooter}>
         <span>{S.aboutFooterVersion} 0.1.0</span>
         <span>·</span>

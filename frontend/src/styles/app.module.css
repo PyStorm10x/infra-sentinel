@@ -1186,7 +1186,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
-  align-items: start; /* карточки по своей естественной высоте, без «дырки» снизу */
+  align-items: stretch; /* ← было start, стало stretch: обе рамки одинаковой высоты */
 }
 @media (max-width: 900px) {
   .aboutTwoCol {
@@ -1197,6 +1197,23 @@
    чтобы не было «хвоста» из осиротевших карточек на любой ширине. */
 .aboutTwoCol .infoGrid {
   grid-template-columns: repeat(2, 1fr);
+}
+/* Обёртка колонки: растягивает Card на всю высоту ячейки grid.
+   flex + height:100% гарантируют, что рамка дотянется до низа. */
+.aboutCol {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.aboutCol > * {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+/* Содержимое Card тоже растягиваем, чтобы внутренности не «прыгали». */
+.aboutCol > * > * {
+  flex: 1;
 }
 
 /* ─── About: tech layers ─── */
