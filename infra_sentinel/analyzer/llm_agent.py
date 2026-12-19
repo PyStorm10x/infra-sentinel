@@ -675,7 +675,7 @@ class LLMIncidentAgent:
               AND NOT EXISTS (
                   SELECT 1 FROM incidents i
                   WHERE i.created_at > NOW() - INTERVAL '1 hour'
-                    AND i.description LIKE '%' || security_events.source_ip::text || '%'
+                    AND i.description LIKE 'Обнаружено % попыток ' || event_type || ' с IP ' || security_events.source_ip::text || '%'
               )
             GROUP BY event_type, source_ip::text
             HAVING COUNT(*) >= 1
