@@ -292,7 +292,7 @@ class LLMIncidentAgent:
             logger.exception("RAG initialization failed")
 
     async def _search_mitre_rag(
-        self, session: AsyncSession, query_text: str, top_k: int = 3
+        self, session: AsyncSession, query_text: str, top_k: int = 2
     ) -> list[dict]:
         """Найти в ChromaDB техники MITRE ATT&CK, близкие по смыслу к запросу.
 
@@ -656,18 +656,21 @@ class LLMIncidentAgent:
         «необработанными» и без этой проверки попадали бы в выборку снова.
         """
         cutoff = datetime.now(UTC) - timedelta(minutes=window_minutes)
+        logger.info("Aggregation query: cutoff=%s", cutoff)
 
         # Запрос: группировка по event_type + source_ip.
+        # Используем алиас se для security_events, чтобы избежать неоднозначности
+        # в условии NOT EXISTS.
         stmt = text("""
-            SELECT event_type,
-                   source_ip::text AS source_ip,
+            SELECT se.event_type,
+                   se.source_ip::text AS source_ip,
                    COUNT(*) AS cnt,
-                   MIN(id) AS first_id,
-                   MAX(timestamp) AS last_ts
-            FROM security_events
-            WHERE timestamp > :cutoff
-              AND severity = 'WARNING'
-              AND id NOT IN (
+                   MIN(se.id) AS first_id,
+                   MAX(se.timestamp) AS last_ts
+            FROM security_events se
+            WHERE se.timestamp > :cutoff
+              AND se.severity = 'WARNING'
+              AND se.id NOT IN (
                   SELECT DISTINCT raw_event_id
                   FROM incidents
                   WHERE raw_event_id IS NOT NULL
@@ -675,16 +678,18 @@ class LLMIncidentAgent:
               AND NOT EXISTS (
                   SELECT 1 FROM incidents i
                   WHERE i.created_at > NOW() - INTERVAL '1 hour'
-                    AND i.description LIKE 'Обнаружено % попыток ' || event_type || ' с IP ' || security_events.source_ip::text || '%'
+                    AND i.description LIKE 'Обнаружено % попыток ' || se.event_type || ' с IP ' || se.source_ip::text || '%'
               )
-            GROUP BY event_type, source_ip::text
+            GROUP BY se.event_type, se.source_ip::text
             HAVING COUNT(*) >= 1
             ORDER BY cnt DESC
             LIMIT 50
         """).bindparams(cutoff=cutoff)
 
         result = await session.execute(stmt)
-        return result.fetchall()
+        rows = result.fetchall()
+        logger.info("Aggregation returned %d groups", len(rows))
+        return rows
 
     async def _get_unprocessed_info_events(self, session: AsyncSession) -> list[SecurityEvent]:
         """Необработанные события, не попавшие в WARNING-агрегацию.
@@ -726,6 +731,13 @@ class LLMIncidentAgent:
         count = agg_event.cnt
         first_id = agg_event.first_id
 
+        logger.info(
+            "Processing aggregated event: %s from %s, count=%d",
+            event_type,
+            source_ip,
+            count,
+        )
+
         if count == 1:
             # Обычная обработка.
             event = await session.get(SecurityEvent, first_id)
@@ -738,19 +750,20 @@ class LLMIncidentAgent:
         if not event:
             return
 
-        # Проверяем, нет ли уже инцидента для этого IP за последний час:
-        # в агрегированный инцидент ссылается только первое событие группы,
-        # поэтому без этой проверки группа всплывала бы в выборке повторно.
+        # ИСПРАВЛЕНИЕ: проверяем только агрегированные инциденты (с паттерном
+        # "Обнаружено N попыток"), а не любые инциденты с IP в описании.
+        # Раньше использовалось просто f"%{source_ip}%", что находило
+        # старые инциденты с raw_log и блокировало агрегацию.
         existing = await session.execute(
             select(Incident)
             .where(
-                Incident.description.ilike(f"%{source_ip}%"),
+                Incident.description.ilike(f"Обнаружено % попыток {event_type} с IP {source_ip}%"),
                 Incident.created_at > datetime.now(UTC) - timedelta(hours=1),
             )
             .limit(1)
         )
         if existing.scalar_one_or_none():
-            logger.info("Skipping aggregated event: incident exists for %s", source_ip)
+            logger.info("Skipping aggregated event: incident exists for %s/%s", event_type, source_ip)
             return
 
         # Создаём ОДИН инцидент для всех попыток.
@@ -770,10 +783,11 @@ class LLMIncidentAgent:
         )
 
         logger.info(
-            "Created aggregated incident #%d for %d events from %s",
+            "Created aggregated incident #%d for %d events from %s (%s)",
             incident.id,
             count,
             source_ip,
+            event_type,
         )
 
         if incident.severity in ("HIGH", "CRITICAL"):
@@ -852,6 +866,7 @@ class LLMIncidentAgent:
                     # агрегированно: одна группа (event_type, source_ip) за
                     # окно 10 минут = один запрос к GigaChat вместо N.
                     aggregated = await self._get_aggregated_events(session, window_minutes=10)
+                    logger.info("Aggregated events count: %d", len(aggregated))
                     for agg_event in aggregated:
                         await self.process_aggregated_event(session, agg_event)
 
