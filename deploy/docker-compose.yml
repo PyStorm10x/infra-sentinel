@@ -57,10 +57,12 @@ services:
 
   # ─── Сервис API (FastAPI) ───
   api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
     image: pystorm10x/infra-sentinel-api:latest
     container_name: infra-sentinel-api
     restart: unless-stopped
-    # Наружу API не смотрим: доступ через Traefik (ADR-013).
     expose:
       - "8000"
     env_file:
@@ -109,10 +111,12 @@ services:
 
   # ─── Сервис Collector ───
   collector:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.collector
     image: pystorm10x/infra-sentinel-collector:latest
     container_name: infra-sentinel-collector
     restart: unless-stopped
-    # Критично: psutil должен видеть процессы и CPU хоста, а не контейнера.
     pid: "host"
     expose:
       - "9109"
@@ -124,8 +128,6 @@ services:
     environment:
       - DATABASE_URL=postgresql+asyncpg://${DATABASE_USER:-sentinel}:${DATABASE_PASSWORD:-sentinel_pass}@db:5432/${DATABASE_NAME:-sentinel}
       - REDIS_URL=redis://redis:6379/0
-      # psutil читает procfs по этому пути — так он видит /proc хоста,
-      # а не изолированное дерево процессов контейнера.
       - PROCFS_PATH=/host/proc
     depends_on:
       db:
@@ -133,7 +135,6 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      # /proc хоста только для чтения: источник CPU/RAM/диск/сеть.
       - /proc:/host/proc:ro
       - /var/log:/var/log:ro
     networks:
@@ -141,6 +142,9 @@ services:
 
   # ─── Сервис Analyzer ───
   analyzer:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.analyzer
     image: pystorm10x/infra-sentinel-analyzer:latest
     container_name: infra-sentinel-analyzer
     restart: unless-stopped
@@ -169,7 +173,6 @@ services:
     image: prom/prometheus:latest
     container_name: infra-sentinel-prometheus
     restart: unless-stopped
-    # Внутри сети: Grafana обращается к нему по имени, наружу не нужен.
     expose:
       - "9090"
     volumes:
@@ -209,7 +212,7 @@ services:
     networks:
       - sentinel-net
 
-  # ─── Promtail (доставляет логи контейнеров в Loki) ───
+  # ─── Promtail ───
   promtail:
     image: grafana/promtail:3.0.0
     container_name: infra-sentinel-promtail
@@ -238,7 +241,6 @@ services:
       - sentinel-net
 
   # ─── Grafana ───
-  # Порт наружу убран: доступ через Traefik по /grafana/ (ADR-013).
   grafana:
     image: grafana/grafana:latest
     container_name: infra-sentinel-grafana
@@ -249,7 +251,6 @@ services:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
       - GF_USERS_ALLOW_SIGN_UP=false
-      # Корректные ссылки и редиректы за обратным прокси.
       - GF_SERVER_ROOT_URL=%(protocol)s://%(domain)s/grafana/
       - GF_SERVER_SERVE_FROM_SUB_PATH=true
     volumes:
@@ -275,7 +276,7 @@ services:
       - "traefik.http.routers.sentinel-grafana.service=sentinel-grafana"
       - "traefik.http.services.sentinel-grafana.loadbalancer.server.port=3000"
 
-  # ─── pgAdmin (только профиль debug, для просмотра базы через браузер) ───
+  # ─── pgAdmin (только профиль debug) ───
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: infra-sentinel-pgadmin
@@ -292,8 +293,7 @@ services:
     networks:
       - sentinel-net
 
-  # ─── Фронтенд-приложение (React, статика в nginx) ───
-  # Наружу не смотрит: SPA отдаёт Traefik (ADR-013).
+  # ─── Фронтенд (React, статика в nginx) ───
   frontend:
     build: ../frontend
     container_name: infra-sentinel-frontend
@@ -314,7 +314,7 @@ services:
       - "traefik.http.routers.sentinel-web.service=sentinel-web"
       - "traefik.http.services.sentinel-web.loadbalancer.server.port=80"
 
-  # ─── Node Exporter (метрики хостовой машины для Prometheus) ───
+  # ─── Node Exporter ───
   node-exporter:
     image: prom/node-exporter:latest
     container_name: infra-sentinel-node-exporter
