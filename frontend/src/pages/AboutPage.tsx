@@ -391,47 +391,50 @@ export function AboutPage() {
         </div>
       </div>
 
-      {/* ─── 2. Технологии по слоям (бейджи → модалка) ─── */}
-      <Card title={S.aboutTechLayers}>
-        <div className={styles.aboutLayers}>
-          {LAYERS.map((layer) => (
-            <div key={layer.name} className={styles.aboutLayer}>
-              <div className={styles.aboutLayerName}>{layer.name}</div>
-              <div className={styles.badgeList}>
-                {layer.items.map((t) => (
-                  <button
-                    key={t.label}
-                    type="button"
-                    className={`${styles.techBadge} ${styles.techBadgeBtn}`}
-                    onClick={() => setActiveTech(t)}
-                    aria-label={`${t.label}: ${S.techRoleTitle}`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+      {/* ─── 2. Технологии (слева) + Возможности (справа) — две колонки ─── */}
+      <div className={styles.aboutTwoCol}>
+        {/* ─── Технологии по слоям (бейджи → модалка) ─── */}
+        <Card title={S.aboutTechLayers}>
+          <div className={styles.aboutLayers}>
+            {LAYERS.map((layer) => (
+              <div key={layer.name} className={styles.aboutLayer}>
+                <div className={styles.aboutLayerName}>{layer.name}</div>
+                <div className={styles.badgeList}>
+                  {layer.items.map((t) => (
+                    <button
+                      key={t.label}
+                      type="button"
+                      className={`${styles.techBadge} ${styles.techBadgeBtn}`}
+                      onClick={() => setActiveTech(t)}
+                      aria-label={`${t.label}: ${S.techRoleTitle}`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      </Card>
+            ))}
+          </div>
+        </Card>
 
-      {/* ─── 3. Возможности: карточки → модалка (паттерн HealthPage) ─── */}
-      <Card title={S.aboutFeatures}>
-        <div className={styles.dim} style={{ marginBottom: 10 }}>
-          {S.aboutFeaturesHint}
-        </div>
-        <div className={styles.infoGrid}>
-          {FEATURES.map((f, i) => (
-            <InfoCard
-              key={f.title}
-              title={f.title}
-              short={f.short}
-              index={i}
-              onClick={() => setActiveFeature(f)}
-            />
-          ))}
-        </div>
-      </Card>
+        {/* ─── Возможности: карточки → модалка (паттерн HealthPage) ─── */}
+        <Card title={S.aboutFeatures}>
+          <div className={styles.dim} style={{ marginBottom: 10 }}>
+            {S.aboutFeaturesHint}
+          </div>
+          <div className={styles.infoGrid}>
+            {FEATURES.map((f, i) => (
+              <InfoCard
+                key={f.title}
+                title={f.title}
+                short={f.short}
+                index={i}
+                onClick={() => setActiveFeature(f)}
+              />
+            ))}
+          </div>
+        </Card>
+      </div>
 
       {/* ─── 4. ADR: карточки → модалка Контекст/Решение/Что даёт ─── */}
       <Card title={S.aboutAdr}>

@@ -1152,7 +1152,9 @@
   font-size: 15px;
   line-height: 1.6;
   color: var(--color-text);
-  max-width: 720px;
+  /* Ширина не ограничена: на десктопе текст идёт в одну строку,
+     на узких экранах переносится естественным образом. */
+  overflow-wrap: normal;
 }
 .aboutHeroPoints {
   margin: 0 0 18px;
@@ -1177,6 +1179,24 @@
 .aboutAskBtn {
   font-size: 15px;
   padding: 11px 20px;
+}
+
+/* ─── About: две колонки — стек слева, возможности справа ─── */
+.aboutTwoCol {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start; /* карточки по своей естественной высоте, без «дырки» снизу */
+}
+@media (max-width: 900px) {
+  .aboutTwoCol {
+    grid-template-columns: 1fr;
+  }
+}
+/* Внутри правой колонки карточки возможностей — строго в 2 столбца,
+   чтобы не было «хвоста» из осиротевших карточек на любой ширине. */
+.aboutTwoCol .infoGrid {
+  grid-template-columns: repeat(2, 1fr);
 }
 
 /* ─── About: tech layers ─── */
