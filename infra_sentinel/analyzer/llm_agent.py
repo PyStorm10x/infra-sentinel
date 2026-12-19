@@ -36,6 +36,7 @@ import httpx
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from infra_sentinel.analyzer.embedder import create_embedder
 from infra_sentinel.api.schemas import IncidentResponse, LLMAnalysisResult
 from infra_sentinel.collector import metrics_export as exp
 from infra_sentinel.common.redis_bus import EVENTS_CHANNEL, INCIDENTS_CHANNEL, publish_json
@@ -179,6 +180,9 @@ class LLMIncidentAgent:
         self._chroma_client = None
         self._rag_initialized = False
         self._wakeup = asyncio.Event()
+        # Embedder создаётся по настройкам (GigaChat или локальная модель).
+        # Тяжёлая локальная модель при этом не загружается — только при первом embed().
+        self._embedder = create_embedder(settings)
 
     # ─── RAG / ChromaDB ───
 
@@ -194,10 +198,10 @@ class LLMIncidentAgent:
         return self._chroma_client
 
     async def _get_gigachat_embeddings(self, texts: list[str]) -> list[list[float]]:
-        """Получить эмбеддинги списка текстов через API GigaChat.
+        """Получить эмбеддинги через настроенный провайдер (GigaChat или локальный).
 
         Эмбеддинг — это список чисел (вектор), по которому вычисляется
-        близость смыслов. Размерность 1024 задаётся моделью GigaChat.
+        близость смыслов. Размерность 1024 задаётся выбранной моделью.
 
         При любой ошибке возвращаются нулевые векторы: RAG не найдёт ничего
         релевантного, но разбор инцидента всё равно произойдёт по запасному
@@ -205,33 +209,10 @@ class LLMIncidentAgent:
         неправильно.
         """
         try:
-            from gigachat import GigaChat
-
-            chat = GigaChat(
-                credentials=self.settings.gigachat.auth_key,
-                scope=self.settings.gigachat.scope,
-                verify_ssl_certs=self.settings.gigachat.verify_ssl,
-            )
-
-            embeddings = []
-            for single_text in texts:
-                result = chat.embeddings(texts=[single_text])
-                # Структура ответа может отличаться в разных версиях библиотеки,
-                # поэтому проверяются оба варианта: объект с атрибутом data
-                # и обычный словарь.
-                if hasattr(result, "data") and result.data:
-                    embeddings.append(result.data[0].embedding)
-                elif isinstance(result, dict) and "data" in result:
-                    embeddings.append(result["data"][0]["embedding"])
-                else:
-                    # Запасной вариант: нулевой вектор. Такой запрос в ChromaDB
-                    # вернёт произвольные результаты, но не уронит разбор.
-                    embeddings.append([0.0] * 1024)
-            return embeddings
-
+            return await self._embedder.embed(texts)
         except Exception:
-            logger.exception("GigaChat embeddings failed, using zero vectors")
-            return [[0.0] * 1024 for _ in texts]
+            logger.exception("Embeddings failed, using zero vectors")
+            return [[0.0] * self._embedder.dimension for _ in texts]
 
     async def initialize_rag(self) -> None:
         """Наполнить ChromaDB техниками MITRE ATT&CK.
@@ -721,10 +702,8 @@ class LLMIncidentAgent:
         agg_event: строка из _get_aggregated_events
         (event_type, source_ip, cnt, first_id, last_ts).
 
-        Логика:
-        1. Если count == 1 — обрабатывать как обычное событие (старая логика).
-        2. Если count > 1 — создать ОДИН инцидент с описанием «N попыток
-           за M минут» и вызвать LLM один раз вместо count раз.
+        Все события (включая одиночные) проходят через единый путь:
+        создаётся один инцидент с описанием "Обнаружена N попыток ...".
         """
         event_type = agg_event.event_type
         source_ip = agg_event.source_ip
@@ -738,22 +717,13 @@ class LLMIncidentAgent:
             count,
         )
 
-        if count == 1:
-            # Обычная обработка.
-            event = await session.get(SecurityEvent, first_id)
-            if event:
-                await self.process_security_event(event)
-            return
-
-        # Получаем первое событие для контекста.
+        # Получаем первое событие для контекста
         event = await session.get(SecurityEvent, first_id)
         if not event:
             return
 
-        # ИСПРАВЛЕНИЕ: проверяем только агрегированные инциденты (с паттерном
-        # "Обнаружено N попыток"), а не любые инциденты с IP в описании.
-        # Раньше использовалось просто f"%{source_ip}%", что находило
-        # старые инциденты с raw_log и блокировало агрегацию.
+        # Проверяем, нет ли уже инцидента для этого IP за последний час.
+        # Ищем только агрегированные инциденты (с паттерном "Обнаружено ... попыток").
         existing = await session.execute(
             select(Incident)
             .where(
@@ -764,16 +734,21 @@ class LLMIncidentAgent:
         )
         if existing.scalar_one_or_none():
             logger.info(
-                "Skipping aggregated event: incident exists for %s/%s", event_type, source_ip
+                "Skipping aggregated event: incident exists for %s/%s",
+                event_type,
+                source_ip,
             )
             return
 
-        # Создаём ОДИН инцидент для всех попыток.
-        description = (
-            f"Обнаружено {count} попыток {event_type} с IP {source_ip} за последние 10 минут"
-        )
+        # Формируем описание с правильным склонением
+        if count == 1:
+            description = f"Обнаружена 1 попытка {event_type} с IP {source_ip}"
+        elif 2 <= count <= 4:
+            description = f"Обнаружено {count} попытки {event_type} с IP {source_ip}"
+        else:
+            description = f"Обнаружено {count} попыток {event_type} с IP {source_ip}"
 
-        # Вызываем LLM один раз вместо count раз.
+        # Вызываем LLM один раз (даже для одиночного события)
         rag_context = await self._search_mitre_rag(session, event_type, top_k=2)
         analysis = await self._analyze_with_llm(description, rag_context)
 

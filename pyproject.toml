@@ -28,6 +28,7 @@ dependencies = [
     # AI / ML
     "gigachat>=0.1.0,<0.2",
     "scikit-learn>=1.6.0",
+    "sentence-transformers>=3.0.0",
     # HTTP client
     "httpx>=0.28.0",
     # Prometheus

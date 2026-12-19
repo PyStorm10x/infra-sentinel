@@ -222,24 +222,22 @@ async def bulk_acknowledge(
     return incidents
 
 
-def _embed_sync(settings, text: str) -> list[float]:
-    """Получить эмбеддинг через GigaChat или нулевой вектор при сбое."""
+def _embed_sync(embedder, text: str) -> list[float]:
+    """Получить эмбеддинг через настроенный провайдер (GigaChat или локальный)."""
     try:
-        from gigachat import GigaChat
-
-        chat = GigaChat(
-            credentials=settings.gigachat.auth_key,
-            scope=settings.gigachat.scope,
-            verify_ssl_certs=settings.gigachat.verify_ssl,
-        )
-        result = chat.embeddings(texts=[text])
-        if hasattr(result, "data") and result.data:
-            return list(result.data[0].embedding)
-        if isinstance(result, dict) and "data" in result:
-            return list(result["data"][0]["embedding"])
+        # embedder.embed() — async, но мы в синхронном контексте.
+        # Используем новый event loop — это безопасно, потому что мы не
+        # внутри running event loop (FastAPI вызывает эту функцию из
+        # asyncio.to_thread в search_incidents).
+        loop = asyncio.new_event_loop()
+        try:
+            result = loop.run_until_complete(embedder.embed([text]))
+            return result[0] if result else [0.0] * 1024
+        finally:
+            loop.close()
     except Exception:
         logger.exception("Search embedding failed, using zero vector")
-    return [0.0] * 1024
+        return [0.0] * 1024
 
 
 def _ask_llm_sync(settings, query: str, incidents: list[Incident]) -> str | None:
@@ -296,7 +294,8 @@ async def search_incidents(
         collection = client.get_or_create_collection("incidents")
         count = collection.count()
         if count > 0:
-            embedding = await asyncio.to_thread(_embed_sync, settings, query)
+            embedder = request.app.state.embedder
+            embedding = await asyncio.to_thread(_embed_sync, embedder, query)
             result = collection.query(
                 query_embeddings=[embedding],
                 n_results=min(5, count),

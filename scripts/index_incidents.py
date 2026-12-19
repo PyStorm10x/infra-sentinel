@@ -7,37 +7,12 @@ import logging
 
 from sqlalchemy import select
 
+from infra_sentinel.analyzer.embedder import create_embedder
 from infra_sentinel.core.config import Settings
 from infra_sentinel.core.database import get_session_factory
 from infra_sentinel.core.models import Incident
 
 logger = logging.getLogger("infra-sentinel.index_incidents")
-
-
-def _embed_texts(settings: Settings, texts: list[str]) -> list[list[float]]:
-    """Получить эмбеддинги через GigaChat; без ключа — нулевые векторы."""
-    zeros = [[0.0] * 1024 for _ in texts]
-    if not settings.gigachat.auth_key:
-        return zeros
-    try:
-        from gigachat import GigaChat
-
-        chat = GigaChat(
-            credentials=settings.gigachat.auth_key,
-            scope=settings.gigachat.scope,
-            verify_ssl_certs=settings.gigachat.verify_ssl,
-        )
-        result = chat.embeddings(texts=texts)
-        data = result.data if hasattr(result, "data") else result.get("data", [])
-        vectors = [
-            list(item.embedding if hasattr(item, "embedding") else item["embedding"])
-            for item in data
-        ]
-        if len(vectors) == len(texts):
-            return vectors
-    except Exception:
-        logger.exception("GigaChat embeddings failed, using zero vectors")
-    return zeros
 
 
 async def index_incidents() -> int:
@@ -56,7 +31,12 @@ async def index_incidents() -> int:
         )
         for row in rows
     ]
-    embeddings = await asyncio.to_thread(_embed_texts, settings, documents)
+    embedder = create_embedder(settings)
+    try:
+        embeddings = await embedder.embed(documents)
+    except Exception:
+        logger.exception("Embeddings failed, using zero vectors")
+        embeddings = [[0.0] * embedder.dimension for _ in documents]
     try:
         import chromadb
 

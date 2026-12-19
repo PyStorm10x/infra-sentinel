@@ -1,7 +1,6 @@
 """Фабрика FastAPI-приложения: настройка приложения, маршрутов и метрик.
 
 Что такое FastAPI и зачем здесь «фабрика» (если вы работаете с этим впервые):
-
 FastAPI — это веб-фреймворк, который превращает обычные Python-функции в HTTP-
 эндпоинты. Вы пишете функцию, вешаете на неё декоратор ``@app.get("/путь")`` —
 и путь начинает отвечать запросам. FastAPI сам проверяет типы аргументов,
@@ -18,13 +17,24 @@ FastAPI — это веб-фреймворк, который превращае�
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from infra_sentinel.api.routers import anomalies, incidents, metrics, security, status
+from infra_sentinel.api.routers import (
+    anomalies,
+    incidents,
+    metrics,
+    security,
+    settings as settings_router,
+    status,
+)
 from infra_sentinel.core.config import Settings
+
+logger = logging.getLogger("infra-sentinel.api")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -68,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(incidents.router, prefix="/api/v1", tags=["incidents"])
     app.include_router(anomalies.router, prefix="/api/v1", tags=["anomalies"])
     app.include_router(status.router, prefix="/api/v1", tags=["status"])
+    app.include_router(settings_router.router, prefix="/api/v1", tags=["settings"])
 
     # Метрики Prometheus. Instrumentator сам считает время ответа, количество
     # запросов и ошибки по каждому эндпоинту — вручную это делать не нужно.
@@ -92,17 +103,61 @@ async def lifespan(app: FastAPI):
     """Управление временем жизни приложения: старт и остановка.
 
     Код до ``yield`` выполняется один раз при запуске, код после — при
-    остановке. Сейчас здесь только сообщения, но это то место, куда добавляют
-    открытие пула соединений или прогрев моделей.
+    остановке. Здесь происходит:
+    1. Создание embedder (ленивая загрузка модели при первом запросе).
+    2. Автоматическая переиндексация ChromaDB — только если коллекция пуста
+       или модель эмбеддингов сменилась. Идемпотентно, не блокирует надолго.
     """
-    # ─── Старт ───
     settings: Settings = app.state.settings
-    print(
-        f"[{settings.environment}] Infra-Sentinel API starting on {settings.api_host}:{settings.api_port}"
+
+    # ─── 1. Инициализация embedder ───
+    from infra_sentinel.analyzer.embedder import create_embedder
+
+    app.state.embedder = create_embedder(settings)
+    logger.info(
+        "Embedder initialized: provider=%s, model=%s",
+        settings.embedding_provider,
+        settings.local_embedding_model,
     )
-    yield
-    # ─── Остановка ───
-    print("Infra-Sentinel API shutting down...")
+
+    # ─── 2. Автоматическая переиндексация ChromaDB ───
+    # Запускаем в фоне, чтобы не блокировать старт API. Переиндексация
+    # идемпотентна: если коллекция уже наполнена и модель не менялась,
+    # она завершается за ~100 мс (только проверка счётчика).
+    async def _background_reindex():
+        try:
+            # Импортируем здесь, а не на уровне модуля: скрипт тяжёлый
+            # (chromadb, sentence-transformers), и его импорт при старте
+            # тестов не нужен.
+            from scripts.reindex_chroma import reindex_chroma
+
+            await reindex_chroma(settings, app.state.embedder)
+            logger.info("ChromaDB reindex completed at startup")
+        except Exception:
+            # Сбой переиндексации не должен ронять API: семантический поиск
+            # просто вернёт пустой результат до следующего рестарта.
+            logger.exception("ChromaDB reindex failed at startup")
+
+    # Запускаем переиндексацию параллельно со стартом API. Если она долгая
+    # (первая загрузка модели ~30 сек), API всё равно отвечает на healthcheck.
+    reindex_task = asyncio.create_task(_background_reindex())
+
+    print(
+        f"[{settings.environment}] Infra-Sentinel API starting on "
+        f"{settings.api_host}:{settings.api_port}"
+    )
+
+    try:
+        yield
+    finally:
+        # ─── Остановка ───
+        # Ждём завершения переиндексации, если она ещё идёт (не более 5 сек).
+        if not reindex_task.done():
+            reindex_task.cancel()
+            with suppress(TimeoutError, asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.shield(reindex_task), timeout=5.0)
+
+        print("Infra-Sentinel API shutting down...")
 
 
 # Экземпляр приложения на уровне модуля. Именно его находит uvicorn.

@@ -69,6 +69,15 @@ class Settings(BaseSettings):
     gigachat_scope: str = Field(default="GIGACHAT_API_PERS", alias="GIGACHAT_SCOPE")
     gigachat_verify_ssl: bool = Field(default=True, alias="GIGACHAT_VERIFY_SSL")
 
+    # ─── Эмбеддинги ───
+    embedding_provider: Literal["gigachat", "local"] = Field(
+        default="gigachat", alias="EMBEDDING_PROVIDER"
+    )
+    local_embedding_model: str = Field(
+        default="intfloat/multilingual-e5-large",
+        alias="LOCAL_EMBEDDING_MODEL",
+    )
+
     # ─── Telegram ───
     telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
     telegram_chat_id: str = Field(default="", alias="TELEGRAM_CHAT_ID")

@@ -523,10 +523,10 @@ async def test_process_aggregated_event_creates_single_incident(agent: LLMIncide
 
 
 @pytest.mark.asyncio
-async def test_process_aggregated_event_single_event_uses_regular_path(
+async def test_process_aggregated_event_single_event_uses_unified_path(
     agent: LLMIncidentAgent,
 ) -> None:
-    """Группа из одного события обрабатывается обычным путём."""
+    """Группа из одного события идёт через единый путь агрегации."""
     mock_agg_event = MagicMock()
     mock_agg_event.event_type = "ssh_failed_login"
     mock_agg_event.source_ip = "192.168.1.100"
@@ -540,15 +540,41 @@ async def test_process_aggregated_event_single_event_uses_regular_path(
 
     mock_session = AsyncMock()
     mock_session.get = AsyncMock(return_value=mock_event)
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None  # инцидента ещё нет
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
+    mock_incident = MagicMock()
+    mock_incident.id = 8
+    mock_incident.severity = "LOW"
 
     with (
-        patch.object(agent, "process_security_event", new_callable=AsyncMock) as mock_process,
-        patch.object(agent, "_analyze_with_llm", new_callable=AsyncMock) as mock_analyze,
+        patch.object(agent, "_search_mitre_rag", new_callable=AsyncMock, return_value=[]),
+        patch.object(
+            agent,
+            "_analyze_with_llm",
+            new_callable=AsyncMock,
+            return_value={
+                "incident_type": "brute_force",
+                "severity": "LOW",
+                "mitre_technique_id": "T1110",
+                "recommended_action": "Block IP",
+                "explanation": "Single failed login",
+            },
+        ) as mock_analyze,
+        patch.object(
+            agent, "_create_incident", new_callable=AsyncMock, return_value=mock_incident
+        ) as mock_create,
+        patch.object(agent, "_send_telegram_alert", new_callable=AsyncMock),
     ):
         await agent.process_aggregated_event(mock_session, mock_agg_event)
 
-    mock_process.assert_awaited_once_with(mock_event)
-    mock_analyze.assert_not_awaited()
+    mock_analyze.assert_awaited_once()
+    mock_create.assert_awaited_once()
+    create_kwargs = mock_create.call_args.kwargs
+    assert "Обнаружена 1 попытка" in create_kwargs["description"]
+    assert "192.168.1.100" in create_kwargs["description"]
+    assert create_kwargs["source_event"] is mock_event
 
 
 @pytest.mark.asyncio
