@@ -168,6 +168,47 @@ export const S = {
   no: 'Нет',
   close: 'Закрыть',
   saved: 'Сохранено',
+
+  // ─── Health Page: описания компонентов ───
+  healthEmbedder: 'Embedding Provider',
+  healthEmbedderDetail: 'Провайдер векторных эмбеддингов',
+  componentDescriptionPostgres:
+    'Основная база данных. Хранит метрики, события, инциденты и аномалии. PostgreSQL + TimescaleDB для временных рядов.',
+  componentDescriptionRedis:
+    'Кэш и шина сообщений. Используется для Pub/Sub между сервисами (уведомления о новых инцидентах) и кэширования.',
+  componentDescriptionChroma:
+    'Векторное хранилище для RAG-поиска. Хранит эмбеддинги инцидентов и техник MITRE ATT&CK для семантического поиска.',
+  componentDescriptionLlm:
+    'LLM-провайдер для анализа инцидентов. GigaChat классифицирует события и выбирает техники MITRE ATT&CK.',
+  componentDescriptionTelegram:
+    'Канал алертов. Уведомления об инцидентах HIGH/CRITICAL отправляются в Telegram-чат.',
+  componentDescriptionCollector:
+    'Сборщик метрик и событий. Опрос системы каждые 10 сек, парсинг /var/log/auth.log.',
+
+  // ─── Health Page: расшифровка статусов ───
+  statusOkDetail: 'Компонент работает штатно. Все проверки пройдены.',
+  statusDegradedDetail:
+    'Компонент работает, но с ограничениями. Возможны задержки или частичная недоступность функций.',
+  statusFailDetail: 'Компонент недоступен. Связанные функции не работают.',
+  statusDisabledDetail:
+    'Компонент намеренно отключён в конфигурации. Функции недоступны, но это не ошибка.',
+
+  // ─── Health Page: статусы для Embedding Provider ───
+  embedderGigachat: '☁️ GigaChat (облако)',
+  embedderLocal: '🏠 Local (sentence-transformers)',
+  embedderSwitchToGigachat: 'GigaChat',
+  embedderSwitchToLocal: 'Local',
+  embedderModel: 'Модель',
+  embedderDimension: 'Размерность',
+  embedderSwitchedLocal: 'Переключено на локальные эмбеддинги',
+  embedderSwitchedGigachat: 'Переключено на GigaChat',
+  embedderSwitchFailed: 'Не удалось переключить провайдер',
+
+  // ─── Health Page: модалка компонента ───
+  componentDetails: 'Подробности',
+  componentClose: 'Закрыть',
+  componentStatusHistory: 'История статусов',
+  componentLastCheck: 'Последняя проверка',
 } as const
 
 export type StringKey = keyof typeof S
