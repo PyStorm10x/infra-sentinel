@@ -664,7 +664,7 @@ export function DashboardPage() {
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
-                  <XAxis dataKey="name" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={55} />
+                  <XAxis dataKey="name" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 10 }} height={40} />
                   <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
                   <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
                   <Bar dataKey="value" fill="url(#grad-bar-events)" radius={[6, 6, 0, 0]} />
