@@ -39,7 +39,7 @@ if [[ -z "${SENTINEL_DOMAIN:-}" ]]; then
   exit 1
 fi
 
-TRAEFIK_NETWORK="${TRAEFIK_NETWORK:-traefik}"
+TRAEFIK_NETWORK="${TRAEFIK_NETWORK:-web}"
 if ! docker network inspect "$TRAEFIK_NETWORK" >/dev/null 2>&1; then
   echo "Traefik network '$TRAEFIK_NETWORK' not found. Set TRAEFIK_NETWORK in deploy/.env." >&2
   exit 1
@@ -50,12 +50,9 @@ cd "$REPO_ROOT"
 COMPOSE=(
   docker compose
   -f deploy/docker-compose.yml
-  -f deploy/docker-compose.traefik.yml
   --env-file "$ENV_FILE"
 )
-if [[ "$SEED" == "true" ]]; then
-  COMPOSE+=(--profile demo)
-fi
+# (removed --profile demo — profile no longer exists; seed runs via exec)
 
 echo "Starting Infra-Sentinel..."
 "${COMPOSE[@]}" up -d --build

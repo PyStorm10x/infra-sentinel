@@ -18,11 +18,18 @@ from infra_sentinel.core.config import Settings
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(environment="development")
+    return Settings(_env_file=None, environment="development")
 
 
-def test_create_embedder_default_is_fallback(settings: Settings) -> None:
-    """По умолчанию создаётся FallbackEmbedder."""
+def test_create_embedder_default_is_local(settings: Settings) -> None:
+    """По умолчанию (embedding_provider=local) создаётся LocalEmbedder."""
+    embedder = create_embedder(settings)
+    assert isinstance(embedder, LocalEmbedder)
+
+
+def test_create_embedder_gigachat_is_fallback(settings: Settings) -> None:
+    """При embedding_provider=gigachat создаётся FallbackEmbedder."""
+    settings.embedding_provider = "gigachat"
     embedder = create_embedder(settings)
     assert isinstance(embedder, FallbackEmbedder)
 

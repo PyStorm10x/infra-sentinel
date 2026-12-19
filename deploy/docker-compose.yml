@@ -165,6 +165,8 @@ services:
         condition: service_healthy
       chromadb:
         condition: service_healthy
+    volumes:
+      - hf_cache:/root/.cache/huggingface
     networks:
       - sentinel-net
 
@@ -332,6 +334,7 @@ volumes:
   loki_data:
   grafana_data:
   promtail_positions:
+  hf_cache:
 
 networks:
   sentinel-net:

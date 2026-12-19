@@ -203,6 +203,8 @@ export const S = {
   embedderSwitchedLocal: 'Переключено на локальные эмбеддинги',
   embedderSwitchedGigachat: 'Переключено на GigaChat',
   embedderSwitchFailed: 'Не удалось переключить провайдер',
+  embedderReindexHint:
+    'После смены провайдера переиндексируйте ChromaDB: python -m scripts.reindex_chroma --recreate',
 
   // ─── Health Page: модалка компонента ───
   componentDetails: 'Подробности',

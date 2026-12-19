@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import logging
@@ -32,6 +33,44 @@ if TYPE_CHECKING:
     from infra_sentinel.core.config import Settings
 
 logger = logging.getLogger("infra-sentinel.reindex_chroma")
+
+COLLECTION_NAMES = ("mitre_techniques", "incidents")
+
+
+class DimensionMismatchError(RuntimeError):
+    """Размерность коллекции ChromaDB не совпадает с моделью эмбеддингов."""
+
+
+def _get_collection_dimension(client, collection_name: str) -> int:
+    """Получить размерность сохранённых векторов коллекции (0 если пусто)."""
+    try:
+        collection = client.get_collection(collection_name)
+        peeked = collection.peek(1)
+        if isinstance(peeked, dict):
+            embeddings = peeked.get("embeddings")
+        else:
+            embeddings = getattr(peeked, "embeddings", None)
+        if embeddings is not None and len(embeddings) > 0 and embeddings[0] is not None:
+            return len(embeddings[0])
+    except Exception:
+        pass
+    return 0
+
+
+def _expected_dimension(settings: Settings, embedder: BaseEmbedder) -> int:
+    """Размерность текущей модели эмбеддингов."""
+    try:
+        from sentence_transformers import SentenceTransformer
+
+        model = SentenceTransformer(settings.local_embedding_model)
+        getter = getattr(model, "get_embedding_dimension", None) or getattr(
+            model, "get_sentence_embedding_dimension", None
+        )
+        if getter is not None:
+            return int(getter())
+    except Exception:
+        pass
+    return int(getattr(embedder, "dimension", 0) or 0)
 
 
 def _get_collection_count(client, collection_name: str) -> int:
@@ -202,17 +241,36 @@ async def reindex_chroma(
     settings: Settings,
     embedder: BaseEmbedder,
     force: bool = False,
-) -> None:
+    recreate: bool = False,
+) -> int:
     """Полная переиндексация ChromaDB: MITRE техники + инциденты.
 
     Args:
         settings: Настройки приложения.
         embedder: Инициализированный embedder (из app.state.embedder).
         force: Если True, переиндексировать даже если данные актуальны.
+        recreate: Если True, удалить коллекции перед пересозданием.
+
+    Returns:
+        Количество документов в коллекции инцидентов после переиндексации.
     """
     import chromadb
 
     client = chromadb.HttpClient(host=settings.chroma.host, port=settings.chroma.port)
+
+    if recreate:
+        for name in COLLECTION_NAMES:
+            with contextlib.suppress(Exception):
+                client.delete_collection(name)
+        force = True
+    else:
+        expected_dim = _expected_dimension(settings, embedder)
+        for name in COLLECTION_NAMES:
+            old_dim = _get_collection_dimension(client, name)
+            if old_dim and expected_dim and old_dim != expected_dim:
+                msg = f"dim mismatch {old_dim} -> {expected_dim} in {name}; use --recreate"
+                logger.warning(msg)
+                raise DimensionMismatchError(msg)
 
     # Переиндексация MITRE техник
     await reindex_mitre_techniques(client, embedder, force=force)
@@ -223,16 +281,45 @@ async def reindex_chroma(
     session_factory = get_session_factory()
     await reindex_incidents(client, embedder, session_factory, force=force)
 
+    return _get_collection_count(client, "incidents")
 
-async def main() -> None:
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Разобрать аргументы командной строки."""
+    parser = argparse.ArgumentParser(description="Переиндексация ChromaDB")
+    parser.add_argument(
+        "--recreate",
+        action="store_true",
+        help="Удалить коллекции и пересоздать их (при смене размерности модели)",
+    )
+    parser.add_argument(
+        "--provider",
+        choices=["gigachat", "local"],
+        default=None,
+        help="Провайдер эмбеддингов (переопределяет настройки)",
+    )
+    return parser.parse_args(argv)
+
+
+async def main(argv: list[str] | None = None) -> None:
     """Точка входа CLI для ручного запуска."""
     logging.basicConfig(level=logging.INFO)
+    args = _parse_args(argv)
     from infra_sentinel.analyzer.embedder import create_embedder
     from infra_sentinel.core.config import Settings
 
     settings = Settings()
+    if args.provider:
+        settings.embedding_provider = args.provider
     embedder = create_embedder(settings)
-    await reindex_chroma(settings, embedder, force=False)
+    try:
+        count = await reindex_chroma(
+            settings, embedder, force=args.recreate, recreate=args.recreate
+        )
+    except DimensionMismatchError as exc:
+        logger.error("%s", exc)
+        raise SystemExit(1) from exc
+    logger.info("reindexed %d incidents, dim=%d", count, embedder.dimension)
 
 
 if __name__ == "__main__":

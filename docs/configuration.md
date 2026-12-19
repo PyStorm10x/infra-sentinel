@@ -47,10 +47,19 @@
 
 | Переменная | По умолчанию | Обязательно для production | Описание |
 |------------|--------------|---------------------------|----------|
-| `GIGACHAT_BASE_URL` | `https://gigachat.devices.sberbank.ru/api/v3` | Нет | Базовый URL API |
+| `GIGACHAT_BASE_URL` | `https://gigachat.devices.sberbank.ru/api/v1` | Нет | Базовый URL API |
 | `GIGACHAT_AUTH_KEY` | `(пусто)` | **Да** | Ключ авторизации (credentials) |
 | `GIGACHAT_SCOPE` | `GIGACHAT_API_PERS` | Нет | Область доступа |
 | `GIGACHAT_VERIFY_SSL` | `true` | Нет | Проверка SSL-сертификатов |
+
+### Блок эмбеддингов
+
+| Переменная | По умолчанию | Описание |
+|------------|--------------|----------|
+| `EMBEDDING_PROVIDER` | `local` | Провайдер эмбеддингов: `local` или `gigachat` |
+| `LOCAL_EMBEDDING_MODEL` | `intfloat/multilingual-e5-large` | Модель sentence-transformers для локальных эмбеддингов |
+
+Переключить `EMBEDDING_PROVIDER` в рантайме можно на странице About/Health (или через `POST /api/v1/settings/embedding-provider`), без правки `.env`.
 
 ### Блок Telegram (алерты)
 

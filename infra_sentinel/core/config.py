@@ -62,7 +62,7 @@ class Settings(BaseSettings):
 
     # ─── GigaChat ───
     gigachat_base_url: str = Field(
-        default="https://gigachat.devices.sberbank.ru/api/v3",
+        default="https://gigachat.devices.sberbank.ru/api/v1",
         alias="GIGACHAT_BASE_URL",
     )
     gigachat_auth_key: str = Field(default="", alias="GIGACHAT_AUTH_KEY")
@@ -71,7 +71,7 @@ class Settings(BaseSettings):
 
     # ─── Эмбеддинги ───
     embedding_provider: Literal["gigachat", "local"] = Field(
-        default="gigachat", alias="EMBEDDING_PROVIDER"
+        default="local", alias="EMBEDDING_PROVIDER"
     )
     local_embedding_model: str = Field(
         default="intfloat/multilingual-e5-large",
