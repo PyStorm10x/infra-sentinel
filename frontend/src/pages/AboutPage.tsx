@@ -1,16 +1,10 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { S } from '../i18n/strings'
-import { api } from '../services/api'
-import type { StatusResponse } from '../services/api'
+import { askDocs } from '../services/api'
 import { Card } from '../components/ui'
 import styles from '../styles/app.module.css'
 
-// ─── Живые метрики из API ───
-// Инциденты и аномалии берём лимитом и считаем длину; статус — из /status.
-// Это демонстрация того, что система реально работает, а не заглушка.
-// Длина списка — «не менее N» (эндпоинты ограничены limit), для визитки достаточно.
-
+// ─── Данные ───
 interface Layer {
   name: string
   items: { label: string; role: string }[]
@@ -44,11 +38,11 @@ const LAYERS: Layer[] = [
       },
       {
         label: 'Redis',
-        role: 'Pub/Sub для SSE-ленты и кэш. Разбудка analyzer по новому событию.',
+        role: 'Кэш и шина сообщений. Pub/Sub для SSE-ленты и разбудка analyzer.',
       },
       {
         label: 'ChromaDB',
-        role: 'Векторное хранилище для RAG: техники MITRE и инциденты для семантического поиска.',
+        role: 'Векторное хранилище для RAG: техники MITRE, инциденты и документация.',
       },
     ],
   },
@@ -70,7 +64,7 @@ const LAYERS: Layer[] = [
     items: [
       {
         label: 'Prometheus',
-        role: 'Сбор числовых метрик pull-методом с collector:9109 и api:8000.',
+        role: 'Сбор числовых метрик pull-методом с collector и api.',
       },
       {
         label: 'Loki',
@@ -100,59 +94,159 @@ const LAYERS: Layer[] = [
       { label: 'Docker', role: 'Полная контейнеризация всех сервисов.' },
       {
         label: 'Traefik',
-        role: "Единая точка входа, TLS от Let's Encrypt, маршрутизация по путям.",
+        role: 'Единая точка входа, TLS от Let\u2019s Encrypt, маршрутизация по путям.',
       },
     ],
   },
 ]
 
-const FEATURES = [
-  S.featureHealth,
-  S.featureSse,
-  S.featureFalsePositive,
-  S.featureBulkAck,
-  S.featureComments,
-  S.featureSimulate,
-  S.featureCsv,
-  S.featureSemantic,
+interface Feature {
+  title: string
+  short: string
+  detail: string
+}
+
+const FEATURES: Feature[] = [
+  { title: S.featHealthTitle, short: S.featHealthShort, detail: S.featHealthDetail },
+  { title: S.featSseTitle, short: S.featSseShort, detail: S.featSseDetail },
+  { title: S.featFpTitle, short: S.featFpShort, detail: S.featFpDetail },
+  { title: S.featBulkTitle, short: S.featBulkShort, detail: S.featBulkDetail },
+  { title: S.featCommentsTitle, short: S.featCommentsShort, detail: S.featCommentsDetail },
+  { title: S.featSimTitle, short: S.featSimShort, detail: S.featSimDetail },
+  { title: S.featCsvTitle, short: S.featCsvShort, detail: S.featCsvDetail },
+  { title: S.featSemTitle, short: S.featSemShort, detail: S.featSemDetail },
 ]
 
-// ADR — инженерный артефакт. Номера и короткие названия из docs/adr/.
-const ADRS = [
-  { n: '001', t: 'Стек технологий' },
-  { n: '002', t: 'Плоские настройки' },
-  { n: '003', t: 'TimescaleDB без ORM FK' },
-  { n: '004', t: 'Isolation Forest' },
-  { n: '005', t: 'RAG: ChromaDB + GigaChat' },
-  { n: '006', t: 'Устойчивые фоновые сервисы' },
-  { n: '007', t: 'Timing-safe сверка ключа' },
-  { n: '008', t: 'Graceful degradation AI' },
-  { n: '009', t: 'Prometheus export' },
-  { n: '010', t: 'SQL-only схема' },
-  { n: '011', t: 'Фронтенд как SPA' },
-  { n: '012', t: 'Модель доступа' },
-  { n: '013', t: 'Grafana за под-путём' },
+interface Adr {
+  n: string
+  title: string
+  ctx: string
+  sol: string
+  gain: string
+}
+
+const ADRS: Adr[] = [
+  { n: '001', title: S.adr001Title, ctx: S.adr001Ctx, sol: S.adr001Sol, gain: S.adr001Gain },
+  { n: '002', title: S.adr002Title, ctx: S.adr002Ctx, sol: S.adr002Sol, gain: S.adr002Gain },
+  { n: '003', title: S.adr003Title, ctx: S.adr003Ctx, sol: S.adr003Sol, gain: S.adr003Gain },
+  { n: '004', title: S.adr004Title, ctx: S.adr004Ctx, sol: S.adr004Sol, gain: S.adr004Gain },
+  { n: '005', title: S.adr005Title, ctx: S.adr005Ctx, sol: S.adr005Sol, gain: S.adr005Gain },
+  { n: '006', title: S.adr006Title, ctx: S.adr006Ctx, sol: S.adr006Sol, gain: S.adr006Gain },
+  { n: '007', title: S.adr007Title, ctx: S.adr007Ctx, sol: S.adr007Sol, gain: S.adr007Gain },
+  { n: '008', title: S.adr008Title, ctx: S.adr008Ctx, sol: S.adr008Sol, gain: S.adr008Gain },
+  { n: '009', title: S.adr009Title, ctx: S.adr009Ctx, sol: S.adr009Sol, gain: S.adr009Gain },
+  { n: '010', title: S.adr010Title, ctx: S.adr010Ctx, sol: S.adr010Sol, gain: S.adr010Gain },
+  { n: '011', title: S.adr011Title, ctx: S.adr011Ctx, sol: S.adr011Sol, gain: S.adr011Gain },
+  { n: '012', title: S.adr012Title, ctx: S.adr012Ctx, sol: S.adr012Sol, gain: S.adr012Gain },
+  { n: '013', title: S.adr013Title, ctx: S.adr013Ctx, sol: S.adr013Sol, gain: S.adr013Gain },
 ]
 
-// ─── Карточка метрики ───
-function MetricTile({ label, value, ok }: { label: string; value: string; ok?: boolean }) {
+// ─── Универсальная модалка с секциями (паттерн HealthPage) ───
+interface Section {
+  label: string
+  body: string
+}
+
+function InfoModal({
+  title,
+  subtitle,
+  sections,
+  onClose,
+}: {
+  title: string
+  subtitle?: string
+  sections: Section[]
+  onClose: () => void
+}) {
   return (
-    <div className={styles.aboutMetric}>
-      <div className={styles.aboutMetricValue}>
-        {ok !== undefined && (
-          <span
-            className={`${styles.healthDot} ${ok ? styles.healthDotOk : ''}`}
-            aria-hidden="true"
-          />
+    <div className={styles.modalBackdrop} onClick={onClose}>
+      <div
+        className={styles.modal}
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 540 }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <h2 style={{ marginTop: 0, fontSize: 18 }}>{title}</h2>
+        {subtitle && (
+          <div className={styles.dim} style={{ marginTop: -6, marginBottom: 12 }}>
+            {subtitle}
+          </div>
         )}
-        {value}
+        {sections.map((s) => (
+          <div key={s.label} className={styles.infoSection}>
+            <div className={styles.filterLabel}>{s.label}</div>
+            <p
+              style={{
+                margin: '4px 0 0',
+                fontSize: 13.5,
+                lineHeight: 1.55,
+                color: 'var(--color-text)',
+              }}
+            >
+              {s.body}
+            </p>
+          </div>
+        ))}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.buttonPrimary}`}
+            onClick={onClose}
+          >
+            {S.componentClose}
+          </button>
+        </div>
       </div>
-      <div className={styles.aboutMetricLabel}>{label}</div>
     </div>
   )
 }
 
-// ─── Модалка роли технологии (паттерн как на HealthPage) ───
+// ─── Кликабельная карточка (паттерн HealthPage) ───
+function InfoCard({
+  title,
+  short,
+  badge,
+  index,
+  onClick,
+}: {
+  title: string
+  short: string
+  badge?: string
+  index: number
+  onClick: () => void
+}) {
+  return (
+    <div
+      className={`${styles.infoCard} ${styles.animateIn}`}
+      style={{ animationDelay: `${index * 50}ms`, cursor: 'pointer' }}
+      onClick={onClick}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick()
+        }
+      }}
+      aria-label={`${title}: ${short}. Нажмите для подробностей.`}
+    >
+      <div className={styles.infoCardTop}>
+        <strong className={styles.infoCardTitle}>{title}</strong>
+        {badge && <span className={styles.adrNum}>{badge}</span>}
+      </div>
+      <div className={styles.dim} style={{ fontSize: 12, marginTop: 4 }}>
+        {short}
+      </div>
+      <div className={styles.dim} style={{ fontSize: 11, marginTop: 8 }}>
+        Подробности →
+      </div>
+    </div>
+  )
+}
+
+// ─── Модалка технологии (бейдж → роль) ───
 function TechModal({
   label,
   role,
@@ -163,100 +257,103 @@ function TechModal({
   onClose: () => void
 }) {
   return (
+    <InfoModal
+      title={label}
+      sections={[{ label: S.techRoleTitle, body: role }]}
+      onClose={onClose}
+    />
+  )
+}
+
+// ─── Чат по документации ───
+type ChatMsg = { role: 'user' | 'assistant'; text: string; sources?: string[] }
+
+function AskModal({ onClose }: { onClose: () => void }) {
+  const [input, setInput] = useState('')
+  const [messages, setMessages] = useState<ChatMsg[]>([])
+  const [pending, setPending] = useState(false)
+
+  const send = async () => {
+    const q = input.trim()
+    if (!q || pending) return
+    setMessages((m) => [...m, { role: 'user', text: q }])
+    setInput('')
+    setPending(true)
+    try {
+      const resp = await askDocs(q)
+      setMessages((m) => [
+        ...m,
+        { role: 'assistant', text: resp.answer, sources: resp.sources },
+      ])
+    } catch {
+      setMessages((m) => [...m, { role: 'assistant', text: S.aboutAskError }])
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
     <div className={styles.modalBackdrop} onClick={onClose}>
       <div
         className={styles.modal}
         onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: 460 }}
+        style={{
+          maxWidth: 600,
+          display: 'flex',
+          flexDirection: 'column',
+          maxHeight: '80vh',
+        }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={S.aboutAskTitle}
       >
-        <h2 style={{ marginTop: 0, fontSize: 18 }}>{label}</h2>
-        <div className={styles.filterLabel} style={{ margin: '12px 0 6px' }}>
-          {S.techRoleTitle}
+        <h2 style={{ marginTop: 0, fontSize: 18 }}>{S.aboutAskTitle}</h2>
+        <div className={styles.chatLog}>
+          {messages.length === 0 && <div className={styles.dim}>{S.aboutAskEmpty}</div>}
+          {messages.map((m, i) => (
+            <div
+              key={i}
+              className={m.role === 'user' ? styles.chatMsgUser : styles.chatMsgBot}
+            >
+              <div>{m.text}</div>
+              {m.sources && m.sources.length > 0 && (
+                <div className={styles.chatSources}>
+                  {S.aboutAskSources}: {m.sources.join(', ')}
+                </div>
+              )}
+            </div>
+          ))}
+          {pending && (
+            <div className={styles.chatMsgBot}>
+              <div className={styles.dim}>{S.aboutAskThinking}</div>
+            </div>
+          )}
         </div>
-        <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--color-text)' }}>
-          {role}
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
+        <div className={styles.chatInputRow}>
+          <input
+            className={styles.chatInput}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                void send()
+              }
+            }}
+            placeholder={S.aboutAskPlaceholder}
+            maxLength={500}
+            aria-label={S.aboutAskPlaceholder}
+          />
           <button
             type="button"
             className={`${styles.button} ${styles.buttonPrimary}`}
-            onClick={onClose}
+            onClick={() => void send()}
+            disabled={pending || input.trim().length < 3}
           >
-            {S.close}
+            {S.aboutAskSend}
           </button>
         </div>
       </div>
-    </div>
-  )
-}
-
-// ─── SVG-диаграмма архитектуры ───
-// Строгая, монохромная: блоки с акцентной обводкой, стрелки потока данных.
-// Цвета — только CSS-переменные, чтобы работало в обеих темах.
-function ArchitectureDiagram() {
-  return (
-    <div className={styles.archWrap} role="img" aria-label={S.aboutArchitectureHint}>
-      <svg
-        viewBox="0 0 820 260"
-        className={styles.archSvg}
-        preserveAspectRatio="xMidYMid meet"
-      >
-        <defs>
-          <marker
-            id="arch-arrow"
-            markerWidth="8"
-            markerHeight="8"
-            refX="7"
-            refY="4"
-            orient="auto"
-          >
-            <path d="M0,0 L8,4 L0,8 Z" fill="var(--color-text-muted)" />
-          </marker>
-        </defs>
-        {/* Стрелки потока: Collector -> DB -> Analyzer -> API -> Frontend */}
-        <g
-          stroke="var(--color-border-strong)"
-          strokeWidth="1.5"
-          fill="none"
-          markerEnd="url(#arch-arrow)"
-        >
-          <line x1="150" y1="70" x2="230" y2="70" />
-          <line x1="360" y1="70" x2="440" y2="70" />
-          <line x1="570" y1="70" x2="650" y2="70" />
-          <line x1="720" y1="110" x2="720" y2="170" />
-          <line x1="295" y1="110" x2="295" y2="170" />
-        </g>
-        {/* Блоки: rect + text. Координаты фиксированы для читаемой сетки. */}
-        {[
-          { x: 30, y: 45, w: 120, label: S.archCollector },
-          { x: 230, y: 45, w: 130, label: S.archDb },
-          { x: 440, y: 45, w: 130, label: S.archAnalyzer },
-          { x: 650, y: 45, w: 140, label: S.archApi },
-          { x: 650, y: 170, w: 140, label: S.archFrontend },
-          { x: 230, y: 170, w: 130, label: S.archRedis },
-          { x: 30, y: 170, w: 120, label: S.archChroma },
-          { x: 440, y: 170, w: 130, label: S.archGigachat },
-        ].map((b) => (
-          <g key={b.label}>
-            <rect
-              x={b.x}
-              y={b.y}
-              width={b.w}
-              height="50"
-              rx="10"
-              className={styles.archBlock}
-            />
-            <text
-              x={b.x + b.w / 2}
-              y={b.y + 31}
-              textAnchor="middle"
-              className={styles.archText}
-            >
-              {b.label}
-            </text>
-          </g>
-        ))}
-      </svg>
     </div>
   )
 }
@@ -265,57 +362,36 @@ export function AboutPage() {
   const [activeTech, setActiveTech] = useState<{ label: string; role: string } | null>(
     null,
   )
-
-  const statusQ = useQuery({
-    queryKey: ['status'],
-    queryFn: async () => (await api.get<StatusResponse>('/status')).data,
-    refetchInterval: 30000,
-  })
-  const incidentsQ = useQuery({
-    queryKey: ['about-incidents'],
-    queryFn: async () =>
-      (await api.get('/incidents', { params: { limit: 1000 } })).data as unknown[],
-  })
-  const anomaliesQ = useQuery({
-    queryKey: ['about-anomalies'],
-    queryFn: async () =>
-      (await api.get('/anomalies', { params: { limit: 1000 } })).data as unknown[],
-  })
-
-  const apiUp = Boolean(statusQ.data && statusQ.data.db === 'ok')
-  const incidentCount = incidentsQ.data?.length ?? 0
-  const anomalyCount = anomaliesQ.data?.length ?? 0
-  const techniqueCount = 10 // размер MITRE_TECHNIQUES в analyzer — стабильная константа
+  const [activeFeature, setActiveFeature] = useState<Feature | null>(null)
+  const [activeAdr, setActiveAdr] = useState<Adr | null>(null)
+  const [askOpen, setAskOpen] = useState(false)
 
   return (
     <div className={styles.stack}>
-      {/* ─── 1. Hero ─── */}
+      {/* ─── 1. Hero: текст + кнопка чата (без метрик, без диаграммы) ─── */}
       <div className={styles.aboutHero}>
         <div>
           <h1 className={styles.pageTitle}>{S.appTitle}</h1>
-          <p className={styles.aboutHeroSubtitle}>{S.aboutHeroSubtitle}</p>
+          <p className={styles.aboutHeroLead}>{S.aboutHeroLead}</p>
+          <ul className={styles.aboutHeroPoints}>
+            <li>{S.aboutHeroPoint1}</li>
+            <li>{S.aboutHeroPoint2}</li>
+            <li>{S.aboutHeroPoint3}</li>
+          </ul>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.buttonPrimary} ${styles.aboutAskBtn}`}
+            onClick={() => setAskOpen(true)}
+          >
+            {S.aboutAskButton}
+          </button>
+          <div className={styles.dim} style={{ fontSize: 12, marginTop: 8 }}>
+            {S.aboutAskHint}
+          </div>
         </div>
       </div>
-      <div className={styles.aboutMetricGrid}>
-        <MetricTile label={S.aboutMetricIncidents} value={String(incidentCount)} />
-        <MetricTile label={S.aboutMetricAnomalies} value={String(anomalyCount)} />
-        <MetricTile label={S.aboutMetricTechniques} value={String(techniqueCount)} />
-        <MetricTile
-          label={S.aboutMetricUptime}
-          value={apiUp ? S.aboutUptimeUp : S.aboutUptimeDown}
-          ok={apiUp}
-        />
-      </div>
 
-      {/* ─── 2. Архитектура ─── */}
-      <Card title={S.aboutArchitecture}>
-        <div className={styles.dim} style={{ marginBottom: 8 }}>
-          {S.aboutArchitectureHint}
-        </div>
-        <ArchitectureDiagram />
-      </Card>
-
-      {/* ─── 3. Технологии по слоям ─── */}
+      {/* ─── 2. Технологии по слоям (бейджи → модалка) ─── */}
       <Card title={S.aboutTechLayers}>
         <div className={styles.aboutLayers}>
           {LAYERS.map((layer) => (
@@ -339,36 +415,44 @@ export function AboutPage() {
         </div>
       </Card>
 
-      {/* ─── 4. Ключевые возможности ─── */}
+      {/* ─── 3. Возможности: карточки → модалка (паттерн HealthPage) ─── */}
       <Card title={S.aboutFeatures}>
-        <ul className={styles.featureList}>
-          {FEATURES.map((f) => (
-            <li key={f} className={styles.featureItem}>
-              <span className={styles.featureCheck} aria-hidden="true">
-                ✓
-              </span>
-              {f}
-            </li>
+        <div className={styles.dim} style={{ marginBottom: 10 }}>
+          {S.aboutFeaturesHint}
+        </div>
+        <div className={styles.infoGrid}>
+          {FEATURES.map((f, i) => (
+            <InfoCard
+              key={f.title}
+              title={f.title}
+              short={f.short}
+              index={i}
+              onClick={() => setActiveFeature(f)}
+            />
           ))}
-        </ul>
+        </div>
       </Card>
 
-      {/* ─── 5. ADR ─── */}
+      {/* ─── 4. ADR: карточки → модалка Контекст/Решение/Что даёт ─── */}
       <Card title={S.aboutAdr}>
         <div className={styles.dim} style={{ marginBottom: 10 }}>
           {S.aboutAdrHint}
         </div>
-        <div className={styles.adrGrid}>
-          {ADRS.map((a) => (
-            <div key={a.n} className={styles.adrCard}>
-              <span className={styles.adrNum}>ADR-{a.n}</span>
-              <span className={styles.adrTitle}>{a.t}</span>
-            </div>
+        <div className={styles.infoGrid}>
+          {ADRS.map((a, i) => (
+            <InfoCard
+              key={a.n}
+              title={a.title}
+              short={`ADR-${a.n}`}
+              badge={`ADR-${a.n}`}
+              index={i}
+              onClick={() => setActiveAdr(a)}
+            />
           ))}
         </div>
       </Card>
 
-      {/* ─── 6. Ссылки ─── */}
+      {/* ─── 5. Ссылки ─── */}
       <Card title={S.aboutLinksTitle}>
         <div className={styles.linkGrid}>
           <a
@@ -396,7 +480,7 @@ export function AboutPage() {
         </div>
       </Card>
 
-      {/* ─── 7. Футер со сборкой ─── */}
+      {/* ─── 6. Футер со сборкой ─── */}
       <div className={styles.aboutFooter}>
         <span>{S.aboutFooterVersion} 0.1.0</span>
         <span>·</span>
@@ -412,6 +496,26 @@ export function AboutPage() {
           onClose={() => setActiveTech(null)}
         />
       )}
+      {activeFeature && (
+        <InfoModal
+          title={activeFeature.title}
+          subtitle={activeFeature.short}
+          sections={[{ label: S.componentDetails, body: activeFeature.detail }]}
+          onClose={() => setActiveFeature(null)}
+        />
+      )}
+      {activeAdr && (
+        <InfoModal
+          title={`ADR-${activeAdr.n} · ${activeAdr.title}`}
+          sections={[
+            { label: 'Контекст', body: activeAdr.ctx },
+            { label: 'Решение', body: activeAdr.sol },
+            { label: 'Что это даёт', body: activeAdr.gain },
+          ]}
+          onClose={() => setActiveAdr(null)}
+        />
+      )}
+      {askOpen && <AskModal onClose={() => setAskOpen(false)} />}
     </div>
   )
 }

@@ -26,6 +26,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from infra_sentinel.api.routers import (
     anomalies,
+    docs,
     incidents,
     metrics,
     security,
@@ -79,6 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(anomalies.router, prefix="/api/v1", tags=["anomalies"])
     app.include_router(status.router, prefix="/api/v1", tags=["status"])
     app.include_router(settings_router.router, prefix="/api/v1", tags=["settings"])
+    app.include_router(docs.router, prefix="/api/v1", tags=["docs"])
 
     # Метрики Prometheus. Instrumentator сам считает время ответа, количество
     # запросов и ошибки по каждому эндпоинту — вручную это делать не нужно.
@@ -133,6 +135,10 @@ async def lifespan(app: FastAPI):
 
             await reindex_chroma(settings, app.state.embedder)
             logger.info("ChromaDB reindex completed at startup")
+
+            from infra_sentinel.api.docs_index import index_docs
+
+            await index_docs(app.state.embedder, settings.chroma.host, settings.chroma.port)
         except Exception:
             # Сбой переиндексации не должен ронять API: семантический поиск
             # просто вернёт пустой результат до следующего рестарта.

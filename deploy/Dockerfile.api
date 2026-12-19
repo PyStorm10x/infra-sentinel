@@ -20,6 +20,8 @@ RUN pip install --no-cache-dir .
 # Copy application code
 COPY infra_sentinel/ ./infra_sentinel/
 COPY scripts/ ./scripts/
+# Документация проекта: индексировать в ChromaDB для чата «Спросить ИИ о проекте»
+COPY docs/ ./docs/
 
 # Health check (python:3.11-slim does not include curl)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \

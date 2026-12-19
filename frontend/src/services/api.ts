@@ -131,6 +131,16 @@ export const setEmbeddingProvider = (data: {
   model: string
 }) => api.post('/settings/embedding-provider', data)
 
+export interface DocsAnswer {
+  answer: string
+  sources: string[]
+}
+
+export const askDocs = async (question: string): Promise<DocsAnswer> => {
+  const resp = await api.post<DocsAnswer>('/docs/ask', { question }, { timeout: 30000 })
+  return resp.data
+}
+
 export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
 export const DEMO_API_KEY = import.meta.env.VITE_DEMO_API_KEY ?? ''
 
