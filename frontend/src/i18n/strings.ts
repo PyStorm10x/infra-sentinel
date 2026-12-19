@@ -209,6 +209,65 @@ export const S = {
   componentClose: 'Закрыть',
   componentStatusHistory: 'История статусов',
   componentLastCheck: 'Последняя проверка',
+
+  // ─── About: hero ───
+  aboutHeroTitle: 'Инженерный профиль системы',
+  aboutHeroSubtitle: 'Архитектура, стек и решения, зафиксированные в коде и документации.',
+  aboutMetricIncidents: 'Инцидентов разобрано',
+  aboutMetricAnomalies: 'Аномалий обнаружено',
+  aboutMetricTechniques: 'Техник MITRE',
+  aboutMetricUptime: 'Статус API',
+  aboutUptimeUp: 'Онлайн',
+  aboutUptimeDown: 'Недоступен',
+
+  // ─── About: architecture ───
+  aboutArchitecture: 'Архитектура',
+  aboutArchitectureHint: 'Поток данных от источника до интерфейса',
+  archCollector: 'Collector',
+  archApi: 'FastAPI',
+  archAnalyzer: 'Analyzer',
+  archDb: 'TimescaleDB',
+  archRedis: 'Redis',
+  archChroma: 'ChromaDB',
+  archFrontend: 'React SPA',
+  archPrometheus: 'Prometheus',
+  archLoki: 'Loki',
+  archGigachat: 'GigaChat',
+
+  // ─── About: tech layers ───
+  aboutTechLayers: 'Технологический стек',
+  layerBackend: 'Backend',
+  layerData: 'Data & Storage',
+  layerAi: 'AI / ML',
+  layerObservability: 'Observability',
+  layerFrontend: 'Frontend',
+  layerInfra: 'Infra & Delivery',
+  techRoleTitle: 'Роль в проекте',
+  techStackTitle: 'Стек',
+
+  // ─── About: features ───
+  aboutFeatures: 'Ключевые возможности',
+  featureHealth: 'System Health — статус всех компонентов',
+  featureSse: 'Live SSE-лента инцидентов без опроса',
+  featureFalsePositive: 'Пометка ложного срабатывания',
+  featureBulkAck: 'Массовое подтверждение инцидентов',
+  featureComments: 'Комментарии и аудит по инцидентам',
+  featureSimulate: 'Симуляция инцидента для демо',
+  featureCsv: 'Экспорт инцидентов в CSV',
+  featureSemantic: 'Семантический поиск по базе знаний',
+
+  // ─── About: ADR ───
+  aboutAdr: 'Архитектурные решения',
+  aboutAdrHint: 'Почему выбраны именно эти технологии и подходы',
+
+  // ─── About: links & footer ───
+  aboutLinksTitle: 'Ресурсы',
+  linkRepoDesc: 'Исходный код, CI/CD, Docker-образы',
+  linkDocsDesc: 'Интерактивная спецификация API',
+  linkGrafanaDesc: 'Дашборды мониторинга и логи',
+  aboutFooterVersion: 'Версия',
+  aboutFooterCommit: 'Commit',
+  aboutFooterBuild: 'Сборка',
 } as const
 
 export type StringKey = keyof typeof S

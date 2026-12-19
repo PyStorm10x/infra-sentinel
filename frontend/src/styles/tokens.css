@@ -39,6 +39,7 @@
   --color-bg-card: #131a26;
   --color-bg-card-elev: #1a2332;
   --color-border: #1f2a3a;
+  --color-border-strong: #30456b;
   --color-accent: #3b82f6;
   --color-accent-soft: rgba(59, 130, 246, 0.12);
   --color-text: #e6edf5;
@@ -118,6 +119,7 @@
   --color-bg-card: #ffffff;
   --color-bg-card-elev: #ffffff;
   --color-border: #e2e8f0;
+  --color-border-strong: #c3cfe1;
   --color-accent: #3b82f6;
   --color-accent-soft: rgba(59, 130, 246, 0.12);
   --color-text: #0f172a;

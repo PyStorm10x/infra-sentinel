@@ -1112,6 +1112,225 @@
   }
 }
 
+/* ─── About: hero ─── */
+.aboutHero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.aboutHeroSubtitle {
+  margin: 6px 0 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  max-width: 640px;
+  line-height: 1.5;
+}
+.aboutMetricGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+}
+.aboutMetric {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  padding: 18px;
+  box-shadow: var(--shadow-md);
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.3s var(--ease-out-expo), box-shadow 0.3s var(--ease-out-expo);
+}
+.aboutMetric::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 70px;
+  height: 70px;
+  background: radial-gradient(circle, var(--color-accent) 0%, transparent 70%);
+  opacity: 0.12;
+  border-radius: 50%;
+  transform: translate(30%, -30%);
+  pointer-events: none;
+}
+.aboutMetric:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lg), var(--shadow-glow);
+}
+.aboutMetricValue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  background: var(--gradient-accent);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.aboutMetricLabel {
+  margin-top: 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+}
+
+/* ─── About: architecture ─── */
+.archWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+.archSvg {
+  width: 100%;
+  min-width: 640px;
+  height: auto;
+}
+.archBlock {
+  fill: var(--color-bg-card-elev);
+  stroke: var(--color-border-strong);
+  stroke-width: 1.5;
+}
+.archText {
+  fill: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: var(--sans);
+}
+
+/* ─── About: tech layers ─── */
+.aboutLayers {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.aboutLayer {
+  display: flex;
+  flex-direction: column;
+}
+.aboutLayerName {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+  margin-bottom: 8px;
+}
+.techBadgeBtn {
+  cursor: pointer;
+  font-family: inherit;
+}
+.techBadgeBtn:hover {
+  border-color: var(--color-accent);
+  color: var(--color-text);
+  transform: translateY(-1px);
+}
+.techBadgeBtn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* ─── About: features ─── */
+.featureList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px 24px;
+}
+.featureItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--color-text);
+}
+.featureCheck {
+  color: var(--sev-low);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* ─── About: ADR ─── */
+.adrGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.adrCard {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  transition: border-color 0.2s var(--ease-out-expo), transform 0.2s var(--ease-out-expo);
+}
+.adrCard:hover {
+  border-color: var(--color-accent);
+  transform: translateY(-1px);
+}
+.adrNum {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--color-accent);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.adrTitle {
+  font-size: 13px;
+  color: var(--color-text);
+}
+
+/* ─── About: links ─── */
+.linkGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.linkCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  text-decoration: none;
+  transition: border-color 0.2s var(--ease-out-expo), transform 0.2s var(--ease-out-expo),
+    box-shadow 0.2s var(--ease-out-expo);
+}
+.linkCard:hover {
+  border-color: var(--color-accent);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+.linkCardTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.linkCardDesc {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+/* ─── About: footer ─── */
+.aboutFooter {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 4px 2px;
+}
+
 /* Доступность: при системной настройке «уменьшить движение» отключаем
    анимации и переходы — интерфейс остаётся полностью рабочим. */
 @media (prefers-reduced-motion: reduce) {
