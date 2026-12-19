@@ -763,7 +763,9 @@ class LLMIncidentAgent:
             .limit(1)
         )
         if existing.scalar_one_or_none():
-            logger.info("Skipping aggregated event: incident exists for %s/%s", event_type, source_ip)
+            logger.info(
+                "Skipping aggregated event: incident exists for %s/%s", event_type, source_ip
+            )
             return
 
         # Создаём ОДИН инцидент для всех попыток.
