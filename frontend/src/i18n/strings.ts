@@ -36,6 +36,10 @@ export const S = {
   colEvent: 'Event',
 
   chartCpu: 'CPU Usage',
+  // {n} подставляется числом ядер или словом «всем», если ядра неизвестны.
+  cpuScaleHint: 'Среднее по {n} ядрам (0–100%)',
+  cpuLoadAvg: 'Load avg (1m)',
+  cpuCoresLabel: 'ядер занято',
   chartMemory: 'Memory Usage',
   chartSeverity: 'Incidents by Severity',
   chartEventsByType: 'Security Events by Type',

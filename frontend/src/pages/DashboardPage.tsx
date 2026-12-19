@@ -21,7 +21,7 @@ import { S } from '../i18n/strings'
 import { formatDate, formatNumber, formatTime, rangeStart } from '../lib/format'
 import type { TimeRange } from '../lib/format'
 import { api, fetchMetricsAggregate, isDemoMode } from '../services/api'
-import type { AggregatePoint, Anomaly, Incident, SecurityEvent, Severity } from '../services/api'
+import type { AggregatePoint, Anomaly, Incident, Metric, SecurityEvent, Severity } from '../services/api'
 import { useIncidentStream } from '../hooks/useIncidentStream'
 import {
   ApiKeyGate,
@@ -91,10 +91,12 @@ function ChartTooltip({
   active,
   payload,
   label,
+  cores,
 }: {
   active?: boolean
   payload?: TooltipEntry[]
   label?: string | number
+  cores?: number
 }) {
   if (!active || !payload?.length) return null
   return (
@@ -127,6 +129,11 @@ function ChartTooltip({
           <span style={{ color: 'var(--color-text)', fontVariantNumeric: 'tabular-nums' }}>
             {typeof entry.value === 'number' ? formatNumber(entry.value) : entry.value}
           </span>
+          {cores !== undefined && typeof entry.value === 'number' && (
+            <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+              ≈ {formatNumber((entry.value / 100) * cores, 2)} {S.cpuCoresLabel}
+            </span>
+          )}
         </div>
       ))}
     </div>
@@ -177,6 +184,33 @@ export function DashboardPage() {
     refetchInterval: 30000,
   })
 
+  // Число ядер: метрики cpu.count в коллекторе нет, но per-core метрики
+  // содержат метку core — по числу уникальных значений и узнаём количество.
+  const coresQ = useQuery({
+    queryKey: ['dashboard-cpu-cores', sourceFilter],
+    queryFn: async () =>
+      (
+        await api.get<Metric[]>('/metrics', {
+          params: { metric_name: 'cpu.percent.per_core', limit: 512 },
+        })
+      ).data,
+    refetchInterval: 60000,
+  })
+
+  // Load average: метрика system.load_average хранит три записи за цикл
+  // (period = 1m/5m/15m). Aggregate их усредняет, поэтому берём свежую
+  // запись именно с period=1m.
+  const loadQ = useQuery({
+    queryKey: ['dashboard-load-1m', sourceFilter],
+    queryFn: async () =>
+      (
+        await api.get<Metric[]>('/metrics', {
+          params: { metric_name: 'system.load_average', limit: 300 },
+        })
+      ).data,
+    refetchInterval: 30000,
+  })
+
   const eventsQ = useQuery({
     queryKey: ['dashboard-events', startIso],
     queryFn: async () =>
@@ -222,6 +256,29 @@ export function DashboardPage() {
   ).length
   const kpiAnomalies = anomalies.filter((a) => inRange(a.timestamp, start24h)).length
   const kpiHosts = new Set((cpuQ.data ?? []).map((p) => p.host)).size
+
+  const cores = useMemo(() => {
+    const rows = (coresQ.data ?? []).filter(
+      (m) => sourceFilter === 'all' || m.labels?.source === sourceFilter,
+    )
+    const ids = new Set(
+      rows
+        .map((m) => m.labels?.core)
+        .filter((c) => c !== undefined && c !== null)
+        .map((c) => String(c)),
+    )
+    return ids.size > 0 ? ids.size : undefined
+  }, [coresQ.data, sourceFilter])
+
+  const load1m = useMemo(() => {
+    const rows = (loadQ.data ?? []).filter(
+      (m) =>
+        m.labels?.period === '1m' &&
+        (sourceFilter === 'all' || m.labels?.source === sourceFilter),
+    )
+    // Список приходит от свежих к старым — первая запись и есть актуальная.
+    return rows.length > 0 ? rows[0].value : undefined
+  }, [loadQ.data, sourceFilter])
 
   const cpuSeries = useMemo(() => buildAggregateSeries(cpuQ.data ?? []), [cpuQ.data])
   const memSeries = useMemo(() => buildAggregateSeries(memQ.data ?? []), [memQ.data])
@@ -353,10 +410,21 @@ export function DashboardPage() {
         <KpiCard label={S.kpiCritical} value={kpiCritical} accent="var(--sev-high)" />
         <KpiCard label={S.kpiAnomalies} value={kpiAnomalies} accent="var(--sev-medium)" />
         <KpiCard label={S.kpiHosts} value={kpiHosts} accent="var(--color-accent)" />
+        {load1m !== undefined && (
+          <KpiCard
+            label={S.cpuLoadAvg}
+            value={formatNumber(load1m, 2)}
+            hint={cores ? `1.0 ≈ ${Math.round(100 / cores)}% на ${cores} ядрах` : undefined}
+            accent="var(--color-cpu)"
+          />
+        )}
       </div>
 
       <div className={styles.grid2}>
         <Card title={S.chartCpu}>
+          <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 8 }}>
+            {S.cpuScaleHint.replace('{n}', cores ? String(cores) : 'всем')}
+          </div>
           {cpuSeries.length === 0 ? (
             <EmptyState title={S.emptyRange} />
           ) : (
@@ -366,7 +434,7 @@ export function DashboardPage() {
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
                   <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} minTickGap={30} />
                   <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
-                  <Tooltip content={<ChartTooltip />} />
+                  <Tooltip content={<ChartTooltip cores={cores} />} />
                   <Legend />
                   {cpuHosts.map((host, idx) => (
                     <Line
