@@ -214,8 +214,8 @@ class LLMIncidentAgent:
             )
 
             embeddings = []
-            for text in texts:
-                result = chat.embeddings(texts=[text])
+            for single_text in texts:
+                result = chat.embeddings(texts=[single_text])
                 # Структура ответа может отличаться в разных версиях библиотеки,
                 # поэтому проверяются оба варианта: объект с атрибутом data
                 # и обычный словарь.
