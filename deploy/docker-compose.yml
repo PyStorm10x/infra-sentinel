@@ -298,6 +298,7 @@ services:
   # ─── Фронтенд (React, статика в nginx) ───
   frontend:
     build: ../frontend
+    image: pystorm10x/infra-sentinel-frontend:latest
     container_name: infra-sentinel-frontend
     restart: unless-stopped
     expose:

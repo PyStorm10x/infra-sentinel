@@ -72,7 +72,19 @@ jobs:
       matrix:
         # Each service has its own Dockerfile; build all of them so a broken
         # image is caught before it reaches a deploy.
-        service: [api, collector, analyzer]
+        include:
+          - service: api
+            context: .
+            file: deploy/Dockerfile.api
+          - service: collector
+            context: .
+            file: deploy/Dockerfile.collector
+          - service: analyzer
+            context: .
+            file: deploy/Dockerfile.analyzer
+          - service: frontend
+            context: frontend
+            file: frontend/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
@@ -83,8 +95,8 @@ jobs:
       - name: Build ${{ matrix.service }} image
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: deploy/Dockerfile.${{ matrix.service }}
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
           push: false
           load: true
           tags: infra-sentinel-${{ matrix.service }}:ci
@@ -94,9 +106,16 @@ jobs:
       # Smoke-test the built image: importing the entrypoint fails fast on a
       # missing dependency or a broken package layout.
       - name: Verify ${{ matrix.service }} image imports
+        if: matrix.service != 'frontend'
         run: |
           docker run --rm --entrypoint python infra-sentinel-${{ matrix.service }}:ci \
             -c "import infra_sentinel; print('ok')"
+
+      - name: Verify frontend image has built assets
+        if: matrix.service == 'frontend'
+        run: |
+          docker run --rm infra-sentinel-frontend:ci \
+            sh -c "ls /usr/share/nginx/html/index.html"
 
   publish:
     name: Push images to Docker Hub (${{ matrix.service }})
@@ -107,7 +126,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [api, collector, analyzer]
+        include:
+          - service: api
+            context: .
+            file: deploy/Dockerfile.api
+          - service: collector
+            context: .
+            file: deploy/Dockerfile.collector
+          - service: analyzer
+            context: .
+            file: deploy/Dockerfile.analyzer
+          - service: frontend
+            context: frontend
+            file: frontend/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
@@ -123,8 +154,8 @@ jobs:
       - name: Build and push ${{ matrix.service }}
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: deploy/Dockerfile.${{ matrix.service }}
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
           push: true
           tags: |
             ${{ secrets.DOCKER_USERNAME }}/infra-sentinel-${{ matrix.service }}:latest
@@ -148,8 +179,9 @@ jobs:
             cd /opt/infra-sentinel
             git pull --ff-only
             sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env pull
-            sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+            sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --no-build
             sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env ps
+            sudo docker inspect infra-sentinel-frontend --format '{{.Config.Image}}'
 
   notify:
     name: Telegram notification
@@ -183,7 +215,7 @@ jobs:
 
   notify-failure:
     name: Telegram notification (failure)
-    needs: [deploy]
+    needs: [lint, test, docker-build, publish, deploy]
     if: failure()
     runs-on: ubuntu-latest
     steps:
