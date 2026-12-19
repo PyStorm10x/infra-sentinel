@@ -465,6 +465,144 @@ async def test_process_anomaly_creates_incident(agent: LLMIncidentAgent) -> None
     assert added_incident.mitre_technique_id == "T1499"
 
 
+# ─── Агрегация событий (снижение расхода токенов) ───
+
+
+@pytest.mark.asyncio
+async def test_process_aggregated_event_creates_single_incident(agent: LLMIncidentAgent) -> None:
+    """Агрегированное событие создаёт один инцидент вместо N."""
+    mock_agg_event = MagicMock()
+    mock_agg_event.event_type = "ssh_failed_login"
+    mock_agg_event.source_ip = "192.168.1.100"
+    mock_agg_event.cnt = 50
+    mock_agg_event.first_id = 1
+
+    mock_event = MagicMock(spec=["id", "event_type", "raw_log"])
+    mock_event.id = 1
+    mock_event.event_type = "ssh_failed_login"
+    mock_event.raw_log = "Failed password for root"
+
+    mock_session = AsyncMock()
+    mock_session.get = AsyncMock(return_value=mock_event)
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None  # инцидента ещё нет
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
+    mock_incident = MagicMock()
+    mock_incident.id = 7
+    mock_incident.severity = "HIGH"
+
+    with (
+        patch.object(agent, "_search_mitre_rag", new_callable=AsyncMock, return_value=[]),
+        patch.object(
+            agent,
+            "_analyze_with_llm",
+            new_callable=AsyncMock,
+            return_value={
+                "incident_type": "brute_force",
+                "severity": "HIGH",
+                "mitre_technique_id": "T1110",
+                "recommended_action": "Block IP",
+                "explanation": "Brute force detected",
+            },
+        ) as mock_analyze,
+        patch.object(
+            agent, "_create_incident", new_callable=AsyncMock, return_value=mock_incident
+        ) as mock_create,
+        patch.object(agent, "_send_telegram_alert", new_callable=AsyncMock),
+    ):
+        await agent.process_aggregated_event(mock_session, mock_agg_event)
+
+    # LLM вызван один раз, несмотря на 50 событий
+    mock_analyze.assert_awaited_once()
+    mock_create.assert_awaited_once()
+    create_kwargs = mock_create.call_args.kwargs
+    assert "50" in create_kwargs["description"]
+    assert "192.168.1.100" in create_kwargs["description"]
+    assert create_kwargs["source_event"] is mock_event
+
+
+@pytest.mark.asyncio
+async def test_process_aggregated_event_single_event_uses_regular_path(
+    agent: LLMIncidentAgent,
+) -> None:
+    """Группа из одного события обрабатывается обычным путём."""
+    mock_agg_event = MagicMock()
+    mock_agg_event.event_type = "ssh_failed_login"
+    mock_agg_event.source_ip = "192.168.1.100"
+    mock_agg_event.cnt = 1
+    mock_agg_event.first_id = 1
+
+    mock_event = MagicMock(spec=["id", "event_type", "raw_log"])
+    mock_event.id = 1
+    mock_event.event_type = "ssh_failed_login"
+    mock_event.raw_log = "Failed password"
+
+    mock_session = AsyncMock()
+    mock_session.get = AsyncMock(return_value=mock_event)
+
+    with (
+        patch.object(agent, "process_security_event", new_callable=AsyncMock) as mock_process,
+        patch.object(agent, "_analyze_with_llm", new_callable=AsyncMock) as mock_analyze,
+    ):
+        await agent.process_aggregated_event(mock_session, mock_agg_event)
+
+    mock_process.assert_awaited_once_with(mock_event)
+    mock_analyze.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_process_aggregated_event_skips_existing_incident(
+    agent: LLMIncidentAgent,
+) -> None:
+    """Если инцидент для IP уже есть — LLM не вызывается."""
+    mock_agg_event = MagicMock()
+    mock_agg_event.event_type = "ssh_failed_login"
+    mock_agg_event.source_ip = "192.168.1.100"
+    mock_agg_event.cnt = 30
+    mock_agg_event.first_id = 1
+
+    mock_event = MagicMock(spec=["id", "event_type", "raw_log"])
+    mock_event.id = 1
+
+    mock_session = AsyncMock()
+    mock_session.get = AsyncMock(return_value=mock_event)
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = MagicMock()  # инцидент уже есть
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
+    with (
+        patch.object(agent, "_analyze_with_llm", new_callable=AsyncMock) as mock_analyze,
+        patch.object(agent, "_create_incident", new_callable=AsyncMock) as mock_create,
+    ):
+        await agent.process_aggregated_event(mock_session, mock_agg_event)
+
+    mock_analyze.assert_not_awaited()
+    mock_create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_aggregated_events_returns_rows(agent: LLMIncidentAgent) -> None:
+    """_get_aggregated_events выполняет SQL-группировку и возвращает строки."""
+    mock_row = MagicMock()
+    mock_row.event_type = "ssh_failed_login"
+    mock_row.source_ip = "192.168.1.100"
+    mock_row.cnt = 50
+    mock_row.first_id = 1
+
+    mock_result = MagicMock()
+    mock_result.fetchall.return_value = [mock_row]
+    mock_session = AsyncMock()
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
+    rows = await agent._get_aggregated_events(mock_session, window_minutes=10)
+
+    mock_session.execute.assert_awaited_once()
+    assert len(rows) == 1
+    assert rows[0].cnt == 50
+    assert rows[0].source_ip == "192.168.1.100"
+
+
 # ─── Incident audit stream (Loki-backed dashboard table) ───
 
 

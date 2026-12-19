@@ -33,7 +33,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra_sentinel.api.schemas import IncidentResponse, LLMAnalysisResult
@@ -439,6 +439,7 @@ class LLMIncidentAgent:
         source_event=None,
         source_anomaly=None,
         llm_fallback: bool | None = None,
+        description: str | None = None,
     ) -> Incident:
         """Сохранить результат разбора как запись инцидента.
 
@@ -451,7 +452,9 @@ class LLMIncidentAgent:
         )
         incident = Incident(
             title=title,
-            description=analysis.get("explanation", ""),
+            # description можно передать явно (агрегированные события):
+            # по умолчанию берётся объяснение модели.
+            description=description or analysis.get("explanation", ""),
             incident_type=analysis.get("incident_type"),
             severity=analysis.get("severity", "MEDIUM"),
             mitre_technique_id=analysis.get("mitre_technique_id"),
@@ -636,6 +639,146 @@ class LLMIncidentAgent:
             if incident.severity in ("HIGH", "CRITICAL"):
                 await self._send_telegram_alert(incident)
 
+    # ─── Агрегация событий ───
+
+    async def _get_aggregated_events(self, session: AsyncSession, window_minutes: int = 10) -> list:
+        """Получить WARNING-события, сгруппированные по (event_type, source_ip).
+
+        Вместо обработки каждого события отдельно, группируем похожие:
+        - ssh_failed_login с одного IP за 10 минут = 1 агрегированное событие
+        - ssh_invalid_user с одного IP за 10 минут = 1 агрегированное событие
+
+        Возвращает список строк: {event_type, source_ip, cnt, first_id, last_ts}.
+
+        Группы, для которых за последний час уже создан инцидент с этим IP
+        в описании, исключаются на уровне SQL: в инцидент ссылается только
+        первое событие группы (raw_event_id), остальные остаются
+        «необработанными» и без этой проверки попадали бы в выборку снова.
+        """
+        cutoff = datetime.now(UTC) - timedelta(minutes=window_minutes)
+
+        # Запрос: группировка по event_type + source_ip.
+        stmt = text("""
+            SELECT event_type,
+                   source_ip::text AS source_ip,
+                   COUNT(*) AS cnt,
+                   MIN(id) AS first_id,
+                   MAX(timestamp) AS last_ts
+            FROM security_events
+            WHERE timestamp > :cutoff
+              AND severity = 'WARNING'
+              AND id NOT IN (
+                  SELECT DISTINCT raw_event_id
+                  FROM incidents
+                  WHERE raw_event_id IS NOT NULL
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM incidents i
+                  WHERE i.created_at > NOW() - INTERVAL '1 hour'
+                    AND i.description LIKE '%' || security_events.source_ip::text || '%'
+              )
+            GROUP BY event_type, source_ip::text
+            HAVING COUNT(*) >= 1
+            ORDER BY cnt DESC
+            LIMIT 50
+        """).bindparams(cutoff=cutoff)
+
+        result = await session.execute(stmt)
+        return result.fetchall()
+
+    async def _get_unprocessed_info_events(self, session: AsyncSession) -> list[SecurityEvent]:
+        """Необработанные события, не попавшие в WARNING-агрегацию.
+
+        «Обработанность» определяется так же, как в основном цикле: событие
+        считается разобранным, если на него ссылается инцидент.
+        """
+        cutoff = datetime.now(UTC) - timedelta(hours=1)
+        processed_event_ids = (
+            select(Incident.raw_event_id)
+            .where(Incident.raw_event_id.is_not(None))
+            .scalar_subquery()
+        )
+        result = await session.execute(
+            select(SecurityEvent)
+            .where(
+                SecurityEvent.timestamp > cutoff,
+                SecurityEvent.id.not_in(processed_event_ids),
+                SecurityEvent.severity != "WARNING",
+            )
+            .order_by(SecurityEvent.timestamp)
+            .limit(10)
+        )
+        return list(result.scalars().all())
+
+    async def process_aggregated_event(self, session: AsyncSession, agg_event) -> None:
+        """Обработать агрегированное событие.
+
+        agg_event: строка из _get_aggregated_events
+        (event_type, source_ip, cnt, first_id, last_ts).
+
+        Логика:
+        1. Если count == 1 — обрабатывать как обычное событие (старая логика).
+        2. Если count > 1 — создать ОДИН инцидент с описанием «N попыток
+           за M минут» и вызвать LLM один раз вместо count раз.
+        """
+        event_type = agg_event.event_type
+        source_ip = agg_event.source_ip
+        count = agg_event.cnt
+        first_id = agg_event.first_id
+
+        if count == 1:
+            # Обычная обработка.
+            event = await session.get(SecurityEvent, first_id)
+            if event:
+                await self.process_security_event(event)
+            return
+
+        # Получаем первое событие для контекста.
+        event = await session.get(SecurityEvent, first_id)
+        if not event:
+            return
+
+        # Проверяем, нет ли уже инцидента для этого IP за последний час:
+        # в агрегированный инцидент ссылается только первое событие группы,
+        # поэтому без этой проверки группа всплывала бы в выборке повторно.
+        existing = await session.execute(
+            select(Incident)
+            .where(
+                Incident.description.ilike(f"%{source_ip}%"),
+                Incident.created_at > datetime.now(UTC) - timedelta(hours=1),
+            )
+            .limit(1)
+        )
+        if existing.scalar_one_or_none():
+            logger.info("Skipping aggregated event: incident exists for %s", source_ip)
+            return
+
+        # Создаём ОДИН инцидент для всех попыток.
+        description = (
+            f"Обнаружено {count} попыток {event_type} с IP {source_ip} за последние 10 минут"
+        )
+
+        # Вызываем LLM один раз вместо count раз.
+        rag_context = await self._search_mitre_rag(session, event_type, top_k=2)
+        analysis = await self._analyze_with_llm(description, rag_context)
+
+        incident = await self._create_incident(
+            session,
+            analysis,
+            source_event=event,
+            description=description,
+        )
+
+        logger.info(
+            "Created aggregated incident #%d for %d events from %s",
+            incident.id,
+            count,
+            source_ip,
+        )
+
+        if incident.severity in ("HIGH", "CRITICAL"):
+            await self._send_telegram_alert(incident)
+
     async def process_anomaly(self, anomaly: Anomaly) -> None:
         """Провести аномалию в метриках через весь конвейер разбора.
 
@@ -705,34 +848,32 @@ class LLMIncidentAgent:
                     # рассмотрены или устарели для актуального разбора.
                     cutoff = datetime.now(UTC) - timedelta(hours=1)
 
-                    # Ищем новые события, по которым ещё нет инцидента.
-                    #
-                    # ВАЖНО: используется антиджойн через подзапрос. Если
-                    # обратиться к Incident.raw_event_id прямо в WHERE, не
-                    # выбрав саму таблицу Incident, SQLAlchemy добавит её в
-                    # FROM и получится декартово произведение — запрос вернёт
-                    # дубликаты строк и будет работать медленно.
-                    processed_event_ids = (
-                        select(Incident.raw_event_id)
-                        .where(Incident.raw_event_id.is_not(None))
-                        .scalar_subquery()
-                    )
-                    result = await session.execute(
-                        select(SecurityEvent)
-                        .where(
-                            SecurityEvent.timestamp > cutoff,
-                            SecurityEvent.id.not_in(processed_event_ids),
-                        )
-                        .order_by(SecurityEvent.timestamp)
-                        .limit(10)
-                    )
-                    events = result.scalars().all()
+                    # WARNING-события (SSH brute-force и т.п.) обрабатываются
+                    # агрегированно: одна группа (event_type, source_ip) за
+                    # окно 10 минут = один запрос к GigaChat вместо N.
+                    aggregated = await self._get_aggregated_events(session, window_minutes=10)
+                    for agg_event in aggregated:
+                        await self.process_aggregated_event(session, agg_event)
 
+                    # Остальные события (INFO и прочие) — по одному, как раньше.
                     # Не более 10 событий за проход: разбор одного события
                     # означает несколько обращений к GigaChat, и без ограничения
                     # один цикл мог бы занять минуты.
+                    events = await self._get_unprocessed_info_events(session)
                     for event in events:
-                        await self.process_security_event(event)
+                        if (
+                            getattr(event, "severity", None) == "INFO"
+                            and event.event_type in TRIVIAL_EVENTS
+                        ):
+                            await self._create_fallback_incident(
+                                session,
+                                event,
+                                incident_type="info_event",
+                                severity="LOW",
+                                explanation="Тривиальное событие, LLM-анализ не требуется",
+                            )
+                        else:
+                            await self.process_security_event(event)
 
                     # То же для аномалий, лимит меньше — их меньше по определению.
                     processed_anomaly_ids = (
