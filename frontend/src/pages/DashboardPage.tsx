@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
   Legend,
-  Line,
-  LineChart,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -75,6 +75,19 @@ const SOURCE_OPTIONS: { value: SourceFilter; label: string }[] = [
 
 type ChartPoint = { time: string; [key: string]: string | number }
 
+// id для SVG-градиента: хост может содержать точки/двоеточия, которые ломают
+// url(#...) в некоторых браузерах, поэтому оставляем только безопасные символы.
+const gradId = (prefix: string, host: string) => `grad-${prefix}-${host.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+
+// Единый стиль всплывающей подсказки для всех графиков (стекло + глубокая тень).
+const GLASS_TOOLTIP_STYLE = {
+  background: 'var(--color-bg-card-elev)',
+  border: '1px solid var(--glass-border)',
+  borderRadius: 12,
+  backdropFilter: 'var(--glass-blur)',
+  boxShadow: 'var(--shadow-lg)',
+}
+
 function buildAggregateSeries(points: AggregatePoint[]): ChartPoint[] {
   const map = new Map<string, ChartPoint>()
   for (const p of points) {
@@ -103,10 +116,11 @@ function ChartTooltip({
     <div
       style={{
         background: 'var(--color-bg-card-elev)',
-        border: '1px solid var(--color-border)',
-        borderRadius: 8,
-        padding: '8px 12px',
-        backdropFilter: 'blur(8px)',
+        border: '1px solid var(--glass-border)',
+        borderRadius: 12,
+        padding: '10px 14px',
+        backdropFilter: 'var(--glass-blur)',
+        boxShadow: 'var(--shadow-lg)',
       }}
     >
       <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 4 }}>
@@ -138,6 +152,51 @@ function ChartTooltip({
       ))}
     </div>
   )
+}
+
+// Плавно «докручивает» число до нового значения. При prefers-reduced-motion
+// анимация отключается — значение показывается сразу.
+function AnimatedValue({
+  value,
+  duration = 800,
+  decimals = 0,
+}: {
+  value: number
+  duration?: number
+  decimals?: number
+}) {
+  const [display, setDisplay] = useState(0)
+  const fromRef = useRef(0)
+
+  useEffect(() => {
+    const reduce =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduce) {
+      setDisplay(value)
+      fromRef.current = value
+      return
+    }
+    const start = fromRef.current
+    const diff = value - start
+    if (diff === 0) {
+      setDisplay(value)
+      return
+    }
+    let raf = 0
+    const startTime = performance.now()
+    const tick = (now: number) => {
+      const progress = Math.min((now - startTime) / duration, 1)
+      const eased = 1 - Math.pow(1 - progress, 3)
+      setDisplay(start + diff * eased)
+      if (progress < 1) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    fromRef.current = value
+    return () => cancelAnimationFrame(raf)
+  }, [value, duration])
+
+  return <>{formatNumber(display, decimals)}</>
 }
 
 export function DashboardPage() {
@@ -406,18 +465,53 @@ export function DashboardPage() {
       </div>
 
       <div className={styles.kpiGrid}>
-        <KpiCard label={S.kpiOpen} value={kpiOpen} accent="var(--sev-critical)" />
-        <KpiCard label={S.kpiCritical} value={kpiCritical} accent="var(--sev-high)" />
-        <KpiCard label={S.kpiAnomalies} value={kpiAnomalies} accent="var(--sev-medium)" />
-        <KpiCard label={S.kpiHosts} value={kpiHosts} accent="var(--color-accent)" />
-        {load1m !== undefined && (
+        {[
           <KpiCard
-            label={S.cpuLoadAvg}
-            value={formatNumber(load1m, 2)}
-            hint={cores ? `1.0 ≈ ${Math.round(100 / cores)}% на ${cores} ядрах` : undefined}
-            accent="var(--color-cpu)"
-          />
-        )}
+            key="open"
+            label={S.kpiOpen}
+            value={<AnimatedValue value={kpiOpen} />}
+            accent="var(--sev-critical)"
+          />,
+          <KpiCard
+            key="critical"
+            label={S.kpiCritical}
+            value={<AnimatedValue value={kpiCritical} />}
+            accent="var(--sev-high)"
+          />,
+          <KpiCard
+            key="anomalies"
+            label={S.kpiAnomalies}
+            value={<AnimatedValue value={kpiAnomalies} />}
+            accent="var(--sev-medium)"
+          />,
+          <KpiCard
+            key="hosts"
+            label={S.kpiHosts}
+            value={<AnimatedValue value={kpiHosts} />}
+            accent="var(--color-accent)"
+          />,
+          ...(load1m !== undefined
+            ? [
+                <KpiCard
+                  key="load"
+                  label={S.cpuLoadAvg}
+                  value={<AnimatedValue value={load1m} decimals={2} />}
+                  hint={
+                    cores ? `1.0 ≈ ${Math.round(100 / cores)}% на ${cores} ядрах` : undefined
+                  }
+                  accent="var(--color-cpu)"
+                />,
+              ]
+            : []),
+        ].map((card, i) => (
+          <div
+            key={i}
+            className={`${styles.kpiCell} ${styles.animateIn}`}
+            style={{ animationDelay: `${i * 80}ms` }}
+          >
+            {card}
+          </div>
+        ))}
       </div>
 
       <div className={styles.grid2}>
@@ -430,25 +524,51 @@ export function DashboardPage() {
           ) : (
             <div className={styles.chartWrap}>
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={cpuSeries}>
+                <AreaChart data={cpuSeries}>
+                  {/* Recharts v3 не экспортирует Defs/LinearGradient — используются
+                      нативные SVG-элементы внутри того же <svg>. */}
+                  <defs>
+                    {cpuHosts.map((host, idx) => (
+                      <linearGradient
+                        key={host}
+                        id={gradId('cpu', host)}
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor={CPU_COLORS[idx % CPU_COLORS.length]}
+                          stopOpacity={0.4}
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor={CPU_COLORS[idx % CPU_COLORS.length]}
+                          stopOpacity={0}
+                        />
+                      </linearGradient>
+                    ))}
+                  </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
                   <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} minTickGap={30} />
                   <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
                   <Tooltip content={<ChartTooltip cores={cores} />} />
                   <Legend />
                   {cpuHosts.map((host, idx) => (
-                    <Line
+                    <Area
                       key={host}
                       type="monotone"
                       dataKey={host}
                       name={host}
                       stroke={CPU_COLORS[idx % CPU_COLORS.length]}
                       strokeWidth={2.5}
+                      fill={`url(#${gradId('cpu', host)})`}
                       dot={false}
                       activeDot={{ r: 5, strokeWidth: 2, stroke: 'var(--color-bg-card)' }}
                     />
                   ))}
-                </LineChart>
+                </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -460,25 +580,49 @@ export function DashboardPage() {
           ) : (
             <div className={styles.chartWrap}>
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={memSeries}>
+                <AreaChart data={memSeries}>
+                  <defs>
+                    {memHosts.map((host, idx) => (
+                      <linearGradient
+                        key={host}
+                        id={gradId('mem', host)}
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor={MEMORY_COLORS[idx % MEMORY_COLORS.length]}
+                          stopOpacity={0.4}
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor={MEMORY_COLORS[idx % MEMORY_COLORS.length]}
+                          stopOpacity={0}
+                        />
+                      </linearGradient>
+                    ))}
+                  </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
                   <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} minTickGap={30} />
                   <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
                   <Tooltip content={<ChartTooltip />} />
                   <Legend />
                   {memHosts.map((host, idx) => (
-                    <Line
+                    <Area
                       key={host}
                       type="monotone"
                       dataKey={host}
                       name={host}
                       stroke={MEMORY_COLORS[idx % MEMORY_COLORS.length]}
                       strokeWidth={2.5}
+                      fill={`url(#${gradId('mem', host)})`}
                       dot={false}
                       activeDot={{ r: 5, strokeWidth: 2, stroke: 'var(--color-bg-card)' }}
                     />
                   ))}
-                </LineChart>
+                </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -498,7 +642,7 @@ export function DashboardPage() {
                       <Cell key={d.name} fill={SEVERITY_COLORS[d.name as Severity]} />
                     ))}
                   </Pie>
-                  <Tooltip contentStyle={{ background: 'var(--color-bg-card-elev)', border: '1px solid var(--color-border)', borderRadius: 8 }} />
+                  <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
                   <Legend />
                 </PieChart>
               </ResponsiveContainer>
@@ -513,11 +657,17 @@ export function DashboardPage() {
             <div className={styles.chartWrap}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={eventsByType}>
+                  <defs>
+                    <linearGradient id="grad-bar-events" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={1} />
+                      <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0.6} />
+                    </linearGradient>
+                  </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
                   <XAxis dataKey="name" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={55} />
                   <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
-                  <Tooltip contentStyle={{ background: 'var(--color-bg-card-elev)', border: '1px solid var(--color-border)', borderRadius: 8 }} />
-                  <Bar dataKey="value" fill="var(--color-accent)" radius={[4, 4, 0, 0]} />
+                  <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
+                  <Bar dataKey="value" fill="url(#grad-bar-events)" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -532,11 +682,17 @@ export function DashboardPage() {
           <div className={styles.chartWrap}>
             <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={topIps} layout="vertical" margin={{ left: 20, right: 20 }}>
+                <defs>
+                  <linearGradient id="grad-bar-ips" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="var(--sev-high)" stopOpacity={0.6} />
+                    <stop offset="100%" stopColor="var(--sev-high)" stopOpacity={1} />
+                  </linearGradient>
+                </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
                 <XAxis type="number" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
                 <YAxis type="category" dataKey="ip" width={110} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
-                <Tooltip contentStyle={{ background: 'var(--color-bg-card-elev)', border: '1px solid var(--color-border)', borderRadius: 8 }} />
-                <Bar dataKey="value" fill="var(--sev-high)" radius={[0, 4, 4, 0]} />
+                <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
+                <Bar dataKey="value" fill="url(#grad-bar-ips)" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

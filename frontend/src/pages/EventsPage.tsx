@@ -9,6 +9,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+const GLASS_TOOLTIP_STYLE = {
+  background: 'var(--color-bg-card-elev)',
+  border: '1px solid var(--glass-border)',
+  borderRadius: 12,
+  backdropFilter: 'var(--glass-blur)',
+  boxShadow: 'var(--shadow-lg)',
+}
 import { S } from '../i18n/strings'
 import { formatDate } from '../lib/format'
 import { api } from '../services/api'
@@ -125,7 +132,7 @@ export function EventsPage() {
       {eventsQ.isError && <ErrorState onRetry={() => void eventsQ.refetch()} />}
 
       {!eventsQ.isLoading && !eventsQ.isError && (
-        <div className={styles.grid2}>
+        <div className={`${styles.grid2} ${styles.animateIn}`}>
           <Card title={S.topSourceIps}>
             {topIps.length === 0 ? (
               <EmptyState title={S.emptyEvents} />
@@ -133,11 +140,17 @@ export function EventsPage() {
               <div className={styles.chartWrap}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={topIps} layout="vertical" margin={{ left: 20, right: 20 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis type="number" tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                    <YAxis type="category" dataKey="ip" width={110} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                    <Tooltip contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
-                    <Bar dataKey="value" fill="#fb7185" radius={[0, 4, 4, 0]} />
+                    <defs>
+                      <linearGradient id="grad-bar-events-page" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor="var(--sev-high)" stopOpacity={0.6} />
+                        <stop offset="100%" stopColor="var(--sev-high)" stopOpacity={1} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                    <XAxis type="number" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }} />
+                    <YAxis type="category" dataKey="ip" width={110} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }} />
+                    <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
+                    <Bar dataKey="value" fill="url(#grad-bar-events-page)" radius={[0, 6, 6, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

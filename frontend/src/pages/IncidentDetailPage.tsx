@@ -3,15 +3,23 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import {
+  Area,
+  AreaChart,
   CartesianGrid,
-  Line,
-  LineChart,
   ReferenceDot,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
+
+const GLASS_TOOLTIP_STYLE = {
+  background: 'var(--color-bg-card-elev)',
+  border: '1px solid var(--glass-border)',
+  borderRadius: 12,
+  backdropFilter: 'var(--glass-blur)',
+  boxShadow: 'var(--shadow-lg)',
+}
 import { S } from '../i18n/strings'
 import { formatDate, formatTime, formatRelative } from '../lib/format'
 import { api } from '../services/api'
@@ -242,6 +250,12 @@ export function IncidentDetailPage() {
       <div className={styles.grid2}>
         <Card title={S.llmAnalysis}>
           <div className={styles.stack}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span aria-hidden="true" style={{ fontSize: 20 }}>
+                🤖
+              </span>
+              <span style={{ fontWeight: 600 }}>{S.llmAnalysis}</span>
+            </div>
             {incident.llm_fallback && (
               <span className={`${styles.badge} ${styles.badgeFallback}`}>
                 {S.llmFallbackBadge}
@@ -260,6 +274,12 @@ export function IncidentDetailPage() {
 
         <Card title={S.mitreCard}>
           <div className={styles.stack}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span aria-hidden="true" style={{ fontSize: 20 }}>
+                🎯
+              </span>
+              <span style={{ fontWeight: 600 }}>{S.mitreCard}</span>
+            </div>
             <div>
               <div className={styles.filterLabel}>{S.technique}</div>
               <div>
@@ -291,12 +311,18 @@ export function IncidentDetailPage() {
           ) : (
             <div className={styles.chartWrap}>
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={sortedMetrics}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis dataKey="timestamp" tickFormatter={(v) => formatTime(String(v))} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} minTickGap={30} />
-                  <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                  <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={{ background: 'var(--bg-elev-2)', border: '1px solid var(--border)', borderRadius: 8 }} />
-                  <Line type="monotone" dataKey="value" stroke="#4f8cff" dot={false} strokeWidth={2} />
+                <AreaChart data={sortedMetrics}>
+                  <defs>
+                    <linearGradient id="grad-incident-metric" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.4} />
+                      <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                  <XAxis dataKey="timestamp" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }} minTickGap={30} />
+                  <YAxis stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }} />
+                  <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={GLASS_TOOLTIP_STYLE} />
+                  <Area type="monotone" dataKey="value" stroke="var(--color-accent)" fill="url(#grad-incident-metric)" dot={false} strokeWidth={2} />
                   {anomaly.value !== null && (
                     <ReferenceDot
                       x={anomaly.timestamp}
@@ -306,7 +332,7 @@ export function IncidentDetailPage() {
                       stroke="var(--fail)"
                     />
                   )}
-                </LineChart>
+                </AreaChart>
               </ResponsiveContainer>
             </div>
           )}

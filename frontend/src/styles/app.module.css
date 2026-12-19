@@ -185,14 +185,41 @@
 }
 
 .healthDot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: #ef4444;
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* Пульсирующий ореол: только у индикаторов состояния. */
+.healthDot::before {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: inherit;
+  opacity: 0.4;
+  animation: pulse-glow 2s ease-in-out infinite;
+  pointer-events: none;
 }
 
 .healthDotOk {
   background: #10b981;
+}
+
+.healthDotWarn {
+  background: var(--warn);
+}
+
+.healthDotDisabled {
+  background: var(--disabled);
+}
+
+.healthDotDisabled::before {
+  animation: none;
+  opacity: 0.2;
 }
 
 .content {
@@ -238,47 +265,94 @@
 .card {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
-  border-radius: 12px;
-  padding: 16px;
-  box-shadow: var(--shadow);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: var(--shadow-md);
   min-width: 0;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.3s var(--ease-out-expo), box-shadow 0.3s var(--ease-out-expo),
+    border-color 0.3s var(--ease-out-expo);
+}
+
+/* Тонкий верхний градиент — «стеклянный» блик карточки. */
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--gradient-card);
+  pointer-events: none;
+}
+
+.card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lg), var(--shadow-glow);
+  border-color: var(--color-accent-soft);
 }
 
 .cardInteractive {
-  transition: transform 150ms ease, border-color 150ms ease;
-}
-
-.cardInteractive:hover {
-  transform: translateY(-2px);
-  border-color: var(--color-accent);
+  cursor: pointer;
 }
 
 .cardTitle {
-  margin: 0 0 12px;
-  font-size: 14px;
+  position: relative;
+  margin: 0 0 16px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-muted);
-  text-transform: none;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 .kpiGrid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 16px;
 }
 
 .kpiCard {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
-  border-radius: 12px;
-  padding: 16px;
-  box-shadow: inset 3px 0 0 var(--color-accent-stripe, var(--color-accent)), var(--shadow);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: var(--shadow-md), inset 3px 0 0 var(--color-accent-stripe, var(--color-accent));
   display: flex;
   flex-direction: column;
   gap: 6px;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.3s var(--ease-out-expo), box-shadow 0.3s var(--ease-out-expo),
+    border-color 0.3s var(--ease-out-expo);
+}
+
+/* Цветное пятно в правом верхнем углу, тонированное цветом акцента карточки. */
+.kpiCard::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 80px;
+  height: 80px;
+  background: radial-gradient(
+    circle,
+    var(--color-accent-stripe, var(--color-accent)) 0%,
+    transparent 70%
+  );
+  opacity: 0.15;
+  border-radius: 50%;
+  transform: translate(30%, -30%);
+  pointer-events: none;
+}
+
+.kpiCard:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-lg), var(--shadow-glow),
+    inset 3px 0 0 var(--color-accent-stripe, var(--color-accent));
+  border-color: var(--color-accent-soft);
 }
 
 .kpiLabel {
+  position: relative;
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -286,16 +360,60 @@
 }
 
 .kpiValue {
-  font-size: 28px;
+  position: relative;
+  font-size: 32px;
   font-weight: 700;
   color: var(--color-text);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
+  background: var(--gradient-accent);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .kpiHint {
+  position: relative;
   font-size: 11px;
   color: var(--text-dim);
+}
+
+/* ─── Анимации появления ─── */
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-glow {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animateIn {
+  animation: fadeInUp 0.5s var(--ease-out-expo) both;
+}
+
+/* Ячейка KPI-сетки для staggered-анимации: карточка растягивается на всю высоту. */
+.kpiCell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kpiCell > * {
+  flex: 1;
 }
 
 .grid2 {
@@ -354,6 +472,8 @@
 }
 
 .button {
+  position: relative;
+  overflow: hidden;
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
   color: var(--text);
@@ -362,7 +482,26 @@
   font-size: 13px;
   cursor: pointer;
   font-family: inherit;
-  transition: background 0.15s, border-color 0.15s;
+  transition: all 0.2s var(--ease-out-expo);
+}
+
+/* Мягкий блик под курсором (по умолчанию — по центру кнопки). */
+.button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at var(--x, 50%) var(--y, 50%),
+    rgba(255, 255, 255, 0.3) 0%,
+    transparent 60%
+  );
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+
+.button:hover::after {
+  opacity: 1;
 }
 
 .button:hover:not(:disabled) {
@@ -376,14 +515,16 @@
 }
 
 .buttonPrimary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--gradient-accent);
+  border: none;
   color: #fff;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
 }
 
 .buttonPrimary:hover:not(:disabled) {
-  background: #3b7bf0;
-  border-color: #3b7bf0;
+  background: var(--gradient-accent);
+  box-shadow: 0 6px 20px rgba(59, 130, 246, 0.6);
+  transform: translateY(-1px);
 }
 
 .buttonDanger {
@@ -430,14 +571,16 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  padding: 4px 10px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.3px;
   text-transform: uppercase;
   white-space: nowrap;
   border: 1px solid transparent;
+  box-shadow: var(--shadow-sm);
+  transition: all 0.2s var(--ease-out-expo);
 }
 
 .badgeDot {
@@ -449,12 +592,7 @@
 }
 
 .badgeDotPulse {
-  animation: pulse 2s ease-in-out infinite alternate;
-}
-
-@keyframes pulse {
-  from { opacity: 0.4; }
-  to { opacity: 1; }
+  animation: pulse-glow 2s ease-in-out infinite;
 }
 
 .badgeLow {
@@ -470,11 +608,13 @@
 .badgeHigh {
   background: var(--sev-high-bg);
   color: var(--sev-high);
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.25);
 }
 
 .badgeCritical {
   background: var(--sev-critical-bg);
   color: var(--sev-critical);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.3);
 }
 
 .badgeOpen {
@@ -525,7 +665,8 @@
 
 .table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
 }
 
@@ -539,6 +680,12 @@
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
+  /* Липкая шапка со стеклом: blur только здесь, не на всей таблице. */
+  background: var(--color-bg-card-elev);
+  backdrop-filter: var(--glass-blur);
+  position: sticky;
+  top: 0;
+  z-index: 10;
 }
 
 .table th.noSort {
@@ -551,8 +698,13 @@
   vertical-align: top;
 }
 
+.table tbody tr {
+  transition: background 0.15s var(--ease-out-expo);
+}
+
 .table tbody tr:hover {
   background: var(--bg-hover);
+  transform: scale(1.002);
 }
 
 .clickableRow {
@@ -657,9 +809,16 @@
   background: var(--bg-elev-2);
   color: var(--text-muted);
   border-radius: 999px;
-  padding: 4px 9px;
+  padding: 4px 10px;
   font-size: 11px;
   cursor: pointer;
+  transition: border-color 0.2s var(--ease-out-expo), color 0.2s var(--ease-out-expo),
+    background 0.2s var(--ease-out-expo);
+}
+
+.chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 
 .chipActive {
@@ -683,6 +842,11 @@
   padding: 8px 12px;
   cursor: pointer;
   font-size: 13px;
+  transition: color 0.2s var(--ease-out-expo), border-color 0.2s var(--ease-out-expo);
+}
+
+.tab:hover {
+  color: var(--text);
 }
 
 .tabActive {
@@ -745,29 +909,61 @@
 }
 
 .healthCard {
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  box-shadow: var(--shadow-md);
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.3s var(--ease-out-expo), box-shadow 0.3s var(--ease-out-expo),
+    border-color 0.3s var(--ease-out-expo);
+}
+
+.healthCard::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--gradient-card);
+  pointer-events: none;
+}
+
+.healthCard:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lg), var(--shadow-glow);
+  border-color: var(--color-accent-soft);
 }
 
 .healthCardTop {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
+.healthCardName {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.healthCard > .dim {
+  position: relative;
+}
+
 .timeline {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  border-left: 2px solid var(--border);
-  padding-left: 14px;
+  gap: 14px;
+  border-left: 2px solid var(--color-border);
+  padding-left: 20px;
   margin-left: 4px;
+  position: relative;
 }
 
 .timelineItem {
@@ -778,12 +974,14 @@
 .timelineItem::before {
   content: '';
   position: absolute;
-  left: -20px;
-  top: 5px;
-  width: 8px;
-  height: 8px;
+  left: -26px;
+  top: 4px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--color-accent);
+  border: 2px solid var(--color-bg-card);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
 }
 
 .badgeList {
@@ -796,9 +994,63 @@
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 5px 10px;
+  padding: 5px 12px;
   font-size: 12px;
   color: var(--text-muted);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.2s var(--ease-out-expo), border-color 0.2s var(--ease-out-expo),
+    color 0.2s var(--ease-out-expo);
+}
+
+.techBadge:hover {
+  transform: translateY(-1px);
+  border-color: var(--color-accent);
+  color: var(--color-text);
+}
+
+/* Список ссылок на странице About. */
+.linkList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aboutLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--color-text);
+  text-decoration: none;
+  font-size: 13px;
+  transition: border-color 0.2s var(--ease-out-expo), background 0.2s var(--ease-out-expo),
+    transform 0.2s var(--ease-out-expo);
+}
+
+.aboutLink::before {
+  content: '↗';
+  color: var(--color-accent);
+  font-size: 12px;
+}
+
+.aboutLink:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  transform: translateX(2px);
+}
+
+/* Ответ семантического поиска: акцентная полоса слева вместо тяжёлой тени. */
+.answerCard {
+  background: var(--color-bg-card-elev);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .overlay {
@@ -857,5 +1109,17 @@
   }
   .apiKeyButton span {
     display: none;
+  }
+}
+
+/* Доступность: при системной настройке «уменьшить движение» отключаем
+   анимации и переходы — интерфейс остаётся полностью рабочим. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

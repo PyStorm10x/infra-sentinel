@@ -288,9 +288,7 @@ export function IncidentsPage() {
             {semanticResult && (
               <>
                 {semanticResult.answer && (
-                  <div className={styles.card} style={{ boxShadow: 'none' }}>
-                    {semanticResult.answer}
-                  </div>
+                  <div className={styles.answerCard}>{semanticResult.answer}</div>
                 )}
                 {semanticResult.results.length === 0 ? (
                   <EmptyState title={S.emptyIncidents} />
@@ -308,7 +306,7 @@ export function IncidentsPage() {
         </Card>
       ) : (
         <>
-          <div className={styles.filterBar}>
+          <div className={`${styles.filterBar} ${styles.animateIn}`}>
             <div className={styles.filterField}>
               <span className={styles.filterLabel}>{S.filterSeverity}</span>
               <div className={styles.chipGroup}>

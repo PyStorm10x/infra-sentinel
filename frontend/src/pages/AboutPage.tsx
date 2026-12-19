@@ -45,15 +45,15 @@ export function AboutPage() {
       </Card>
 
       <Card title={S.aboutLinks}>
-        <div className={styles.stack}>
-          <a href="https://github.com/pystorm10x/infra-sentinel" target="_blank" rel="noreferrer">
+        <div className={styles.linkList}>
+          <a className={styles.aboutLink} href="https://github.com/pystorm10x/infra-sentinel" target="_blank" rel="noreferrer">
             {S.aboutRepo} (GitHub)
           </a>
           {/* // # PORTFOLIO-TODO: replace with final repository URL */}
-          <a href="/docs" target="_blank" rel="noreferrer">
+          <a className={styles.aboutLink} href="/docs" target="_blank" rel="noreferrer">
             {S.aboutDocs}
           </a>
-          <a href="/grafana/" target="_blank" rel="noreferrer">
+          <a className={styles.aboutLink} href="/grafana/" target="_blank" rel="noreferrer">
             {S.aboutGrafana}
           </a>
         </div>

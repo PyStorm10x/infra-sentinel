@@ -22,6 +22,13 @@ const STATUS_CLASS: Record<HealthStatus, string> = {
   disabled: styles.badgeDisabled,
 }
 
+const DOT_CLASS: Record<HealthStatus, string> = {
+  ok: styles.healthDotOk,
+  degraded: styles.healthDotWarn,
+  fail: '',
+  disabled: styles.healthDotDisabled,
+}
+
 function collectorStatus(lastSeen: string | null): HealthStatus {
   if (!lastSeen) return 'fail'
   const diffMin = (Date.now() - new Date(lastSeen).getTime()) / 60000
@@ -34,15 +41,26 @@ function HealthCard({
   name,
   status,
   detail,
+  index = 0,
 }: {
   name: string
   status: HealthStatus
   detail?: string
+  index?: number
 }) {
   return (
-    <div className={styles.healthCard}>
+    <div
+      className={`${styles.healthCard} ${styles.animateIn}`}
+      style={{ animationDelay: `${index * 60}ms` }}
+    >
       <div className={styles.healthCardTop}>
-        <strong>{name}</strong>
+        <span className={styles.healthCardName}>
+          <span
+            className={`${styles.healthDot} ${DOT_CLASS[status]}`}
+            aria-hidden="true"
+          />
+          <strong>{name}</strong>
+        </span>
         <span className={`${styles.badge} ${STATUS_CLASS[status]}`}>{STATUS_LABEL[status]}</span>
       </div>
       {detail && <div className={styles.dim}>{detail}</div>}
@@ -87,12 +105,13 @@ export function HealthPage() {
       </div>
 
       <div className={styles.healthGrid}>
-        <HealthCard name={S.healthPostgres} status={st.db} detail="SELECT 1" />
-        <HealthCard name={S.healthRedis} status={st.redis} detail="PING" />
-        <HealthCard name={S.healthChroma} status={st.chroma} detail="/api/v1/heartbeat" />
-        <HealthCard name={S.healthLlm} status={st.llm} detail="GigaChat" />
-        <HealthCard name={S.healthTelegram} status={st.telegram} detail="Bot API" />
+        <HealthCard index={0} name={S.healthPostgres} status={st.db} detail="SELECT 1" />
+        <HealthCard index={1} name={S.healthRedis} status={st.redis} detail="PING" />
+        <HealthCard index={2} name={S.healthChroma} status={st.chroma} detail="/api/v1/heartbeat" />
+        <HealthCard index={3} name={S.healthLlm} status={st.llm} detail="GigaChat" />
+        <HealthCard index={4} name={S.healthTelegram} status={st.telegram} detail="Bot API" />
         <HealthCard
+          index={5}
           name={S.healthCollector}
           status={collector}
           detail={`${formatRelative(st.collector_last_seen)} · analyzer: ${formatRelative(

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import styles from '../../styles/app.module.css'
 
 export function KpiCard({
@@ -8,7 +8,7 @@ export function KpiCard({
   accent,
 }: {
   label: string
-  value: string | number
+  value: ReactNode
   hint?: string
   accent?: string
 }) {

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  Area,
+  AreaChart,
   CartesianGrid,
   Legend,
-  Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -50,6 +50,18 @@ const HOURS_BY_RANGE: Record<TimeRange, number> = {
 }
 
 type SeriesPoint = { time: string; [key: string]: string | number }
+
+// Безопасный id для SVG-градиента: ключ серии содержит хост и имя метрики
+// с точками, которые нельзя оставлять в url(#...).
+const seriesGradId = (key: string) => `grad-metric-${key.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+
+const GLASS_TOOLTIP_STYLE = {
+  background: 'var(--color-bg-card-elev)',
+  border: '1px solid var(--glass-border)',
+  borderRadius: 12,
+  backdropFilter: 'var(--glass-blur)',
+  boxShadow: 'var(--shadow-lg)',
+}
 
 export function MetricsPage() {
   const [range, setRange] = useState<TimeRange>('24h')
@@ -193,26 +205,51 @@ export function MetricsPage() {
             ) : (
               <div className={styles.chartWrap} style={{ height: 320 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={chartData}>
+                  <AreaChart data={chartData}>
+                    {/* Recharts v3 не экспортирует Defs/LinearGradient — нативные SVG-элементы. */}
+                    <defs>
+                      {seriesKeys.map((s, idx) => (
+                        <linearGradient
+                          key={s.key}
+                          id={seriesGradId(s.key)}
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="0%"
+                            stopColor={COLORS[idx % COLORS.length]}
+                            stopOpacity={0.35}
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor={COLORS[idx % COLORS.length]}
+                            stopOpacity={0}
+                          />
+                        </linearGradient>
+                      ))}
+                    </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
                     <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} minTickGap={30} />
                     <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
-                    <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={{ background: 'var(--color-bg-card-elev)', border: '1px solid var(--color-border)', borderRadius: 8 }} />
+                    <Tooltip labelFormatter={(v) => formatDate(String(v))} contentStyle={GLASS_TOOLTIP_STYLE} />
                     <Legend />
                     {seriesKeys.map((s, idx) => (
-                      <Line
+                      <Area
                         key={s.key}
                         type="monotone"
                         dataKey={s.key}
                         name={s.key}
                         stroke={COLORS[idx % COLORS.length]}
+                        fill={`url(#${seriesGradId(s.key)})`}
                         dot={false}
                         strokeWidth={2.5}
                         activeDot={{ r: 5, strokeWidth: 2, stroke: 'var(--color-bg-card)' }}
                         connectNulls
                       />
                     ))}
-                  </LineChart>
+                  </AreaChart>
                 </ResponsiveContainer>
               </div>
             )}
