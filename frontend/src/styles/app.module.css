@@ -378,6 +378,33 @@
   color: var(--text-dim);
 }
 
+.kpiValueRow {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.kpiTrend {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+}
+.kpiTrendUp {
+  color: var(--sev-high);
+}
+.kpiTrendDown {
+  color: var(--sev-low);
+}
+.kpiTrendFlat {
+  color: var(--text-dim);
+}
+.kpiSparkline {
+  position: relative;
+  height: 28px;
+  margin-top: 4px;
+  opacity: 0.85;
+}
+
 /* ─── Анимации появления ─── */
 
 @keyframes fadeInUp {

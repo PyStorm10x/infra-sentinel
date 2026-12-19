@@ -268,6 +268,21 @@ export const S = {
   aboutFooterVersion: 'Версия',
   aboutFooterCommit: 'Commit',
   aboutFooterBuild: 'Сборка',
+
+  // ─── Dashboard: тренды и аннотации ───
+  kpiLoadLabel: 'Загрузка CPU',
+  kpiLoadHint: '{load} из {cores} ядер',
+  trendUp: '↑',
+  trendDown: '↓',
+  trendFlat: '→',
+  trendVsPrev: 'vs пред. период',
+  lastUpdated: 'Обновлено',
+  autoRefreshOn: 'Авто',
+  autoRefreshOff: 'Ручной',
+  allIncidents: 'Все инциденты →',
+  anomalyThreshold: 'Порог аномалии',
+  eventsShare: 'доля',
+  shortcutsHint: 'Клавиши: 1-4 период, R обновить, A авто-рефреш',
 } as const
 
 export type StringKey = keyof typeof S

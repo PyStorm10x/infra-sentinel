@@ -12,13 +12,14 @@ import {
   Legend,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
 import { S } from '../i18n/strings'
-import { formatDate, formatNumber, formatTime, rangeStart } from '../lib/format'
+import { formatDate, formatNumber, formatTime, rangeStart, RANGE_MS } from '../lib/format'
 import type { TimeRange } from '../lib/format'
 import { api, fetchMetricsAggregate, isDemoMode } from '../services/api'
 import type { AggregatePoint, Anomaly, Incident, Metric, SecurityEvent, Severity } from '../services/api'
@@ -199,8 +200,39 @@ function AnimatedValue({
   return <>{formatNumber(display, decimals)}</>
 }
 
+// Мини-график тренда: последние N точек метрики, сглаженные.
+// Использует тот же градиент, что и основной график, но в 28px высоты.
+function Sparkline({
+  data,
+  color,
+}: {
+  data: number[]
+  color: string
+}) {
+  if (data.length < 2) return null
+  const min = Math.min(...data)
+  const max = Math.max(...data)
+  const span = max - min || 1
+  const w = 100
+  const h = 28
+  const pts = data
+    .map((v, i) => {
+      const x = (i / (data.length - 1)) * w
+      const y = h - ((v - min) / span) * (h - 4) - 2
+      return `${x},${y}`
+    })
+    .join(' ')
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ width: '100%', height: '100%' }} aria-hidden="true">
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 export function DashboardPage() {
   const [range, setRange] = useState<TimeRange>('24h')
+  const [autoRefresh, setAutoRefresh] = useState(true)
+  const [lastUpdated, setLastUpdated] = useState<string>('')
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('collector')
   const [toast, setToast] = useState('')
   const [keyGate, setKeyGate] = useState(false)
@@ -208,13 +240,18 @@ export function DashboardPage() {
   const queryClient = useQueryClient()
   const startIso = useMemo(() => rangeStart(range).toISOString(), [range])
   const start24h = useMemo(() => rangeStart('24h').toISOString(), [])
+  // Предыдущее окно той же длины — для расчёта тренда.
+  const prevStart = useMemo(() => {
+    const ms = RANGE_MS[range]
+    return new Date(rangeStart(range).getTime() - ms).toISOString()
+  }, [range])
   const hours = HOURS_BY_RANGE[range]
   const sourceParam = sourceFilter === 'all' ? undefined : sourceFilter
 
   const incidentsQ = useQuery({
     queryKey: ['incidents'],
     queryFn: async () => (await api.get<Incident[]>('/incidents', { params: { limit: 1000 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: autoRefresh ? 30000 : false,
   })
 
   const cpuQ = useQuery({
@@ -227,7 +264,7 @@ export function DashboardPage() {
           source: sourceParam,
         })
       ).data,
-    refetchInterval: 30000,
+    refetchInterval: autoRefresh ? 30000 : false,
   })
 
   const memQ = useQuery({
@@ -240,7 +277,7 @@ export function DashboardPage() {
           source: sourceParam,
         })
       ).data,
-    refetchInterval: 30000,
+    refetchInterval: autoRefresh ? 30000 : false,
   })
 
   // Число ядер: метрики cpu.count в коллекторе нет, но per-core метрики
@@ -253,7 +290,7 @@ export function DashboardPage() {
           params: { metric_name: 'cpu.percent.per_core', limit: 512 },
         })
       ).data,
-    refetchInterval: 60000,
+    refetchInterval: autoRefresh ? 60000 : false,
   })
 
   // Load average: метрика system.load_average хранит три записи за цикл
@@ -267,31 +304,62 @@ export function DashboardPage() {
           params: { metric_name: 'system.load_average', limit: 300 },
         })
       ).data,
-    refetchInterval: 30000,
+    refetchInterval: autoRefresh ? 30000 : false,
   })
 
   const eventsQ = useQuery({
     queryKey: ['dashboard-events', startIso],
     queryFn: async () =>
       (await api.get<SecurityEvent[]>('/security/events', { params: { limit: 1000 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: autoRefresh ? 30000 : false,
   })
 
   const anomaliesQ = useQuery({
     queryKey: ['anomalies'],
     queryFn: async () => (await api.get<Anomaly[]>('/anomalies', { params: { limit: 1000 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: autoRefresh ? 30000 : false,
   })
 
   useIncidentStream(() => {
     void queryClient.invalidateQueries({ queryKey: ['incidents'] })
   })
 
+  // Отмечаем время последнего успешного refetch инцидентов.
+  useEffect(() => {
+    if (incidentsQ.dataUpdatedAt) {
+      setLastUpdated(new Date(incidentsQ.dataUpdatedAt).toISOString())
+    }
+  }, [incidentsQ.dataUpdatedAt])
+
   useEffect(() => {
     if (!toast) return
     const timer = setTimeout(() => setToast(''), 3500)
     return () => clearTimeout(timer)
   }, [toast])
+
+  // Горячие клавиши: 1-4 период, R обновить, A переключить авто-рефреш.
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      // Игнорируем, если фокус в поле ввода.
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+
+      if (e.key === '1') setRange('1h')
+      else if (e.key === '2') setRange('6h')
+      else if (e.key === '3') setRange('24h')
+      else if (e.key === '4') setRange('7d')
+      else if (e.key === 'r' || e.key === 'R') {
+        void incidentsQ.refetch()
+        void cpuQ.refetch()
+        void memQ.refetch()
+      } else if (e.key === 'a' || e.key === 'A') {
+        setAutoRefresh((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [incidentsQ, cpuQ, memQ])
 
   const simulate = useMutation({
     mutationFn: async () => api.post('/incidents/simulate', {}),
@@ -308,6 +376,10 @@ export function DashboardPage() {
   const events = eventsQ.data ?? []
   const anomalies = anomaliesQ.data ?? []
   const inRange = (iso: string, start: string) => new Date(iso).getTime() >= new Date(start).getTime()
+  const inPrevRange = (iso: string) => {
+    const t = new Date(iso).getTime()
+    return t >= new Date(prevStart).getTime() && t < new Date(startIso).getTime()
+  }
 
   const kpiOpen = incidents.filter((i) => i.status === 'OPEN').length
   const kpiCritical = incidents.filter(
@@ -315,6 +387,15 @@ export function DashboardPage() {
   ).length
   const kpiAnomalies = anomalies.filter((a) => inRange(a.timestamp, start24h)).length
   const kpiHosts = new Set((cpuQ.data ?? []).map((p) => p.host)).size
+
+  const prevKpiOpen = incidents.filter((i) => i.status === 'OPEN' && inPrevRange(i.timestamp)).length
+  const prevKpiCritical = incidents.filter(
+    (i) => i.severity === 'CRITICAL' && inPrevRange(i.timestamp),
+  ).length
+  const prevKpiAnomalies = anomalies.filter((a) => inPrevRange(a.timestamp)).length
+  const trendOpen = kpiOpen - prevKpiOpen
+  const trendCritical = kpiCritical - prevKpiCritical
+  const trendAnomalies = kpiAnomalies - prevKpiAnomalies
 
   const cores = useMemo(() => {
     const rows = (coresQ.data ?? []).filter(
@@ -341,6 +422,10 @@ export function DashboardPage() {
 
   const cpuSeries = useMemo(() => buildAggregateSeries(cpuQ.data ?? []), [cpuQ.data])
   const memSeries = useMemo(() => buildAggregateSeries(memQ.data ?? []), [memQ.data])
+  const cpuSpark = useMemo(
+    () => (cpuSeries.length ? cpuSeries.map((p) => Number(Object.values(p).find((_, i) => i > 0) ?? 0)) : []),
+    [cpuSeries],
+  )
   const cpuHosts = useMemo(
     () => Array.from(new Set((cpuQ.data ?? []).map((p) => p.host))),
     [cpuQ.data],
@@ -355,7 +440,9 @@ export function DashboardPage() {
     for (const inc of incidents) {
       if (inRange(inc.timestamp, startIso) && inc.severity in counts) counts[inc.severity] += 1
     }
-    return SEVERITIES.map((sev) => ({ name: sev, value: counts[sev] })).filter((d) => d.value > 0)
+    // Показываем ВСЕ 4 сегмента; нулевые — с прозрачностью, чтобы легенда
+    // не «прыгала» при появлении CRITICAL.
+    return SEVERITIES.map((sev) => ({ name: sev, value: counts[sev] }))
   }, [incidents, startIso])
 
   const eventsByType = useMemo(() => {
@@ -364,8 +451,13 @@ export function DashboardPage() {
       if (!inRange(ev.timestamp, startIso)) continue
       counts.set(ev.event_type, (counts.get(ev.event_type) ?? 0) + 1)
     }
+    const total = [...counts.values()].reduce((s, v) => s + v, 0) || 1
     return [...counts.entries()]
-      .map(([name, value]) => ({ name, value }))
+      .map(([name, value]) => ({
+        name,
+        value,
+        percent: (value / total) * 100,
+      }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 5)
   }, [events, startIso])
@@ -434,6 +526,7 @@ export function DashboardPage() {
     <div className={styles.stack}>
       <div className={styles.pageHeader}>
         <h1 className={styles.pageTitle}>{S.pageDashboard}</h1>
+        <span className={styles.dim} style={{ fontSize: 11 }}>{S.shortcutsHint}</span>
         <div className={styles.pageActions}>
           <span className={styles.filterLabel}>Данные:</span>
           <div className={styles.segmented} role="group" aria-label="Источник данных">
@@ -451,6 +544,20 @@ export function DashboardPage() {
             ))}
           </div>
           <TimeRangePicker value={range} onChange={setRange} />
+          <button
+            type="button"
+            className={`${styles.button} ${autoRefresh ? styles.buttonActive : ''}`}
+            onClick={() => setAutoRefresh((v) => !v)}
+            title={autoRefresh ? S.autoRefreshOn : S.autoRefreshOff}
+            aria-pressed={autoRefresh}
+          >
+            {autoRefresh ? '⟳' : '⏸'}
+          </button>
+          {lastUpdated && (
+            <span className={styles.dim} style={{ fontSize: 11 }}>
+              {S.lastUpdated}: {formatTime(lastUpdated)}
+            </span>
+          )}
           {isDemoMode() && (
             <button
               type="button"
@@ -471,35 +578,53 @@ export function DashboardPage() {
             label={S.kpiOpen}
             value={<AnimatedValue value={kpiOpen} />}
             accent="var(--sev-critical)"
+            trend={trendOpen}
           />,
           <KpiCard
             key="critical"
             label={S.kpiCritical}
             value={<AnimatedValue value={kpiCritical} />}
             accent="var(--sev-high)"
+            trend={trendCritical}
           />,
           <KpiCard
             key="anomalies"
             label={S.kpiAnomalies}
             value={<AnimatedValue value={kpiAnomalies} />}
             accent="var(--sev-medium)"
+            trend={trendAnomalies}
           />,
           <KpiCard
             key="hosts"
             label={S.kpiHosts}
             value={<AnimatedValue value={kpiHosts} />}
             accent="var(--color-accent)"
+            sparkline={<Sparkline data={cpuSpark} color="var(--color-cpu)" />}
           />,
           ...(load1m !== undefined
             ? [
                 <KpiCard
                   key="load"
-                  label={S.cpuLoadAvg}
-                  value={<AnimatedValue value={load1m} decimals={2} />}
-                  hint={
-                    cores ? `1.0 ≈ ${Math.round(100 / cores)}% на ${cores} ядрах` : undefined
+                  label={S.kpiLoadLabel}
+                  value={
+                    cores
+                      ? <AnimatedValue value={(load1m / cores) * 100} decimals={1} />
+                      : <AnimatedValue value={load1m} decimals={2} />
                   }
-                  accent="var(--color-cpu)"
+                  hint={
+                    cores
+                      ? S.kpiLoadHint
+                          .replace('{load}', formatNumber(load1m, 2))
+                          .replace('{cores}', String(cores))
+                      : undefined
+                  }
+                  accent={
+                    cores && load1m / cores > 0.85
+                      ? 'var(--sev-critical)'
+                      : cores && load1m / cores > 0.5
+                        ? 'var(--sev-high)'
+                        : 'var(--color-cpu)'
+                  }
                 />,
               ]
             : []),
@@ -553,6 +678,18 @@ export function DashboardPage() {
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
                   <XAxis dataKey="time" tickFormatter={(v) => formatTime(String(v))} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} minTickGap={30} />
                   <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
+                  <ReferenceLine
+                    y={90}
+                    stroke="var(--sev-critical)"
+                    strokeDasharray="4 4"
+                    strokeOpacity={0.7}
+                    label={{
+                      value: S.anomalyThreshold,
+                      position: 'insideTopRight',
+                      fill: 'var(--sev-critical)',
+                      fontSize: 11,
+                    }}
+                  />
                   <Tooltip content={<ChartTooltip cores={cores} />} />
                   <Legend />
                   {cpuHosts.map((host, idx) => (
@@ -639,7 +776,11 @@ export function DashboardPage() {
                 <PieChart>
                   <Pie data={severityData} dataKey="value" nameKey="name" innerRadius={60} outerRadius={95} paddingAngle={2}>
                     {severityData.map((d) => (
-                      <Cell key={d.name} fill={SEVERITY_COLORS[d.name as Severity]} />
+                      <Cell
+                        key={d.name}
+                        fill={SEVERITY_COLORS[d.name as Severity]}
+                        opacity={d.value > 0 ? 1 : 0.18}
+                      />
                     ))}
                   </Pie>
                   <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
@@ -665,8 +806,29 @@ export function DashboardPage() {
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
                   <XAxis dataKey="name" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 10 }} height={40} />
-                  <YAxis width={36} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }} />
-                  <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
+                  <YAxis
+                    width={36}
+                    stroke="var(--color-border)"
+                    tick={{ fill: 'var(--color-text-muted)', fontSize: 12 }}
+                    scale="log"
+                    domain={[1, 'auto']}
+                    allowDataOverflow
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null
+                      const d = payload[0].payload as { name: string; value: number; percent: number }
+                      return (
+                        <div style={{ ...GLASS_TOOLTIP_STYLE, padding: '10px 14px' }}>
+                          <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{d.name}</div>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}>{formatNumber(d.value, 0)}</div>
+                          <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
+                            {S.eventsShare}: {formatNumber(d.percent, 1)}%
+                          </div>
+                        </div>
+                      )
+                    }}
+                  />
                   <Bar dataKey="value" fill="url(#grad-bar-events)" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -711,6 +873,15 @@ export function DashboardPage() {
             onRowClick={(i) => navigate(`/incidents/${i.id}`)}
           />
         )}
+        <div style={{ marginTop: 12, textAlign: 'right' }}>
+          <button
+            type="button"
+            className={styles.button}
+            onClick={() => navigate('/incidents')}
+          >
+            {S.allIncidents}
+          </button>
+        </div>
       </Card>
 
       <Toast message={toast} onClose={() => setToast('')} />
