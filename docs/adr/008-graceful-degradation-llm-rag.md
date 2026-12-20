@@ -123,3 +123,15 @@ async def _send_telegram_alert(self, incident):
 
 - `infra_sentinel/analyzer/llm_agent.py` — все fallback-механизмы
 - `infra_sentinel/core/models.py` — поле `llm_fallback` в модели Incident
+
+### Актуализация (2026-12-20)
+
+- Fallback эмбеддингов изменён: вместо нулевых векторов при сбое GigaChat
+  используется `FallbackEmbedder` с локальной моделью sentence-transformers
+  ([ADR 014](014-embedder-abstraction-local-fallback.md)). Нулевые векторы
+  остаются лишь крайним случаем, если упал и локальный провайдер.
+- Для известных типов событий LLM намеренно не вызывается — срабатывают
+  детерминированные правила, `llm_fallback=False`
+  ([ADR 018](018-deterministic-pattern-matching.md)).
+- Для тривиальных INFO-событий (`TRIVIAL_EVENTS`) создаётся информационный
+  инцидент с `llm_fallback=True` без обращения к GigaChat.

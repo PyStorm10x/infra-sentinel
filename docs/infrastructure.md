@@ -1,6 +1,9 @@
 # Инфраструктура: как запустить нужные части системы
 
-[Docker Compose](../deploy/docker-compose.yml) описывает сервисы, их настройки, общую сеть и места хранения данных. Образ — собранная файловая система с программой и зависимостями. Контейнер — запущенный экземпляр образа. Том хранит данные отдельно от контейнера, поэтому пересборка API не удаляет историю измерений.
+[`deploy/docker-compose.yml`](../deploy/docker-compose.yml) описывает сервисы,
+настройки, общую сеть и тома. Образ — собранная файловая система с программой
+и зависимостями. Контейнер — запущенный экземпляр образа. Том хранит данные
+отдельно от контейнера, поэтому пересборка API не удаляет историю измерений.
 
 ## Выбор режима
 
@@ -8,23 +11,29 @@
 |---|---|---|
 | Посмотреть маршруты, проверить валидацию | Только Uvicorn | `http://localhost:8000/docs` |
 | Менять обработчики и читать данные | База в Compose, Uvicorn локально | `http://localhost:8000/api/v1/incidents` |
-| Менять React | Любой работающий API и [Vite](../frontend/README.md) | Обычно `http://localhost:5173` |
-| Проверить совместную работу и маршрутизацию | Полный Compose | `http://localhost/`, `/docs`, `/grafana/` |
+| Менять React | Любой работающий API и [Vite](../frontend/README.md) | `http://localhost:5173` |
+| Проверить совместную работу | Полный Compose + Traefik | `https://<домен>/`, `/docs`, `/grafana/` |
 
 ## Локальный стенд
 
-Команды ниже выполняются из корня проекта. Понадобятся Docker с Compose v2 и свободные порты для выбранных сервисов. Создайте `.env` из [шаблона](../.env.example), только если своего файла ещё нет: `Copy-Item .env.example .env` в PowerShell или `cp .env.example .env` в Bash. Замените демонстрационные значения. Не коммитьте `.env`. Для чтения API не нужны внешние интеграции. GigaChat нужен для модельного разбора, Telegram — для уведомлений.
+Команды из корня проекта. Нужны Docker с Compose v2 и свободные порты.
+Создайте `deploy/.env` из шаблона, если своего файла ещё нет:
+`Copy-Item deploy/.env.example deploy/.env` (PowerShell) или
+`cp deploy/.env.example deploy/.env` (Bash). Замените демонстрационные
+значения. Не коммитьте `.env`.
 
 ```bash
 docker compose -f deploy/docker-compose.yml config --services
-docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 docker compose -f deploy/docker-compose.yml ps
 docker compose -f deploy/docker-compose.yml logs --tail 50 api collector analyzer
 ```
 
-`config --services` показывает только имена сервисов. `up` создаёт и запускает контейнеры, `-d` оставляет их в фоне, `--build` собирает образы из исходного кода. `ps` показывает состояние процессов. Для наблюдения за новыми сообщениями добавьте `-f` после `logs`; Ctrl+C завершит просмотр, а не запущенные в фоне контейнеры. Остановка стенда: `docker compose -f deploy/docker-compose.yml down`. Не добавляйте `-v`, если хотите сохранить данные в именованных томах.
+Остановка без потери данных: `docker compose -f deploy/docker-compose.yml down`
+(без `-v`). Для работы только с хранилищами:
+`docker compose -f deploy/docker-compose.yml up -d db redis chromadb`.
 
-Для работы только с хранилищем вместо полного `up` используйте `docker compose -f deploy/docker-compose.yml up -d db`. Подождите готовности БД и запустите [локальный API](development.md). На Windows можно обойтись без активации окружения:
+На Windows:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -32,43 +41,112 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn infra_sentinel.api.main:app --reload --port 8000
 ```
 
-В примере выбран установленный Python 3.12. `venv` изолирует библиотеки проекта, `-e` оставляет Python-код связанным с рабочим каталогом, `[dev]` добавляет зависимости для разработки. Локальный запуск API не запускает сборщик и анализатор: на чистой базе пустые списки ожидаемы.
+## Сервисы и адреса
 
-## Почему адрес БД зависит от места запуска
+Внутри сети Compose сервисы находят друг друга по именам; `localhost` внутри
+контейнера — сам контейнер.
 
-В записи `8001:8000` слева порт компьютера, справа порт контейнера. Внутри сети Compose сервисы находят друг друга по именам. `localhost` внутри контейнера означает сам контейнер, а не компьютер разработчика.
+| Сервис | Из контейнера | С хоста (если опубликовано) | Назначение |
+|---|---|---|---|
+| `db` (timescale/timescaledb:latest-pg16) | `db:5432` | `localhost:5432` | PostgreSQL + TimescaleDB |
+| `redis` (redis:7-alpine) | `redis:6379` | `localhost:6379` | Pub/Sub |
+| `chromadb` (chromadb/chroma:0.6.0) | `chromadb:8000` | `localhost:8001` | Векторное хранилище |
+| `api` | `api:8000` | через Traefik | FastAPI + `/metrics` |
+| `collector` | `collector:9109/metrics` | `localhost:9109/metrics` | Сбор метрик и логов |
+| `analyzer` | — | — | ML + LLM, без HTTP |
+| `prometheus` | `prometheus:9090` | внутренний | Сбор метрик |
+| `node-exporter` | `node-exporter:9100` | внутренний | Метрики хоста |
+| `loki` | `loki:3100` | внутренний | Логи |
+| `promtail` | — | — | Доставка логов в Loki |
+| `grafana` | `grafana:3000` | через Traefik `/grafana/` | Дашборды |
+| `frontend` | `frontend:80` | через Traefik `/` | React SPA |
+| `pgadmin` | `pgadmin:80` | профиль `debug` | Управление БД |
 
-| Сервис | Из соседнего контейнера | С компьютера разработчика |
-|---|---|---|
-| PostgreSQL / TimescaleDB | `db:5432` | `localhost:5432` |
-| Redis | `redis:6379` | `localhost:6379` |
-| ChromaDB | `chromadb:8000` | `localhost:8001` |
-| Collector, экспорт | `collector:9109/metrics` | `localhost:9109/metrics` |
-| API в Compose | `api:8000` | Через Traefik, не напрямую |
+`[Настройки Python](../infra_sentinel/core/config.py)` читают `.env` из рабочего
+каталога. В Compose `env_file` передаёт значения процессу, а `environment`
+переопределяет адреса внутри сети (`DATABASE_URL`, `CHROMA_HOST=chromadb`,
+`PROMETHEUS_URL`, `LOKI_URL`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE`,
+`ANONYMIZED_TELEMETRY=False`).
 
-[Настройки Python](../infra_sentinel/core/config.py) читают `.env` из рабочего каталога. В Compose `env_file: ../.env` передаёт значения процессу, а `environment` задаёт отдельные переопределения, в том числе `DATABASE_URL` с адресом `db`. Подстановка `${DATABASE_USER}` в самом YAML выполняется Compose до запуска процесса. Это отличные от чтения файла самим Python шаги.
+## Traefik и nginx
 
-[Движок SQLAlchemy](../infra_sentinel/core/database.py) использует `settings.database.url`. Для Uvicorn на компьютере проверьте **весь** `DATABASE_URL`: `postgresql+asyncpg://USER:PASSWORD@localhost:5432/DB_NAME`, где заполнители заменены на значения вашего стенда. Изменение только `DATABASE_HOST` не переписывает готовую строку URL. Не публикуйте её в диагностических сообщениях.
+- **Traefik** — единая точка входа (`external` сеть `${TRAEFIK_NETWORK:-web}`):
+  - `sentinel-api`: Host + PathPrefix `/api`, middleware `stripPrefix /api` → `api:8000`;
+  - `sentinel-docs`: `/docs`, `/redoc`, `/openapi.json`, `/metrics`, `/health` → `api:8000`;
+  - `sentinel-web`: Host → `frontend:80`;
+  - `sentinel-grafana`: PathPrefix `/grafana` → `grafana:3000` (без `stripPrefix`,
+    Grafana работает с `GF_SERVER_SERVE_FROM_SUB_PATH=true`).
+- Middleware `_restore_api_prefix` в API восстанавливает `/api` для путей
+  `/v1/...`, если запрос пришёл в обход `stripPrefix`.
+- **nginx внутри frontend** (`frontend/nginx.conf`): отдаёт статику SPA
+  (`try_files ... /index.html`), проксирует `/api/` и `/health` на `api:8000`.
+  Ключ `X-API-Key` nginx не подставляет — его передаёт клиент (Axios-интерцептор
+  из `localStorage`) или прокси Vite в dev-режиме.
 
 ## Где создаются таблицы
 
-PostgreSQL хранит строки, TimescaleDB расширяет его для работы с временными рядами. Гипертаблица выглядит для SQL-клиента как таблица, но данные физически разделяются на части по времени. [init-db.sql](../deploy/init-db.sql) монтируется в каталог первичной инициализации БД. Скрипт выполняется при подготовке **пустого** каталога данных. Изменение файла и перезапуск уже существующей БД не применяют новую схему.
+[`deploy/init-db.sql`](../deploy/init-db.sql) монтируется в
+`/docker-entrypoint-initdb.d/`. Скрипт выполняется только при подготовке
+**пустого** каталога данных. Изменение файла и перезапуск существующей БД не
+применяют новую схему. Для существующей базы используйте идемпотентные
+скрипты `scripts/migrate_*.py` или SQL вручную после бэкапа. См.
+[ADR 010](adr/010-sql-only-schema-no-migrations.md).
 
-При добавлении поля сопоставьте SQL, [ORM-модели](../infra_sentinel/core/models.py), [схемы API](../infra_sentinel/api/schemas.py) и [типы интерфейса](../frontend/src/services/api.ts). Для существующей базы нужна отдельно проверенная операция изменения схемы и резервная копия. `CREATE TABLE IF NOT EXISTS` не добавляет колонку в существующую таблицу. См. [ADR-010](adr/010-sql-only-schema-no-migrations.md).
+При добавлении поля сопоставьте SQL, [ORM-модели](../infra_sentinel/core/models.py),
+[схемы API](../infra_sentinel/api/schemas.py) и [типы интерфейса](../frontend/src/services/api.ts).
 
-## Что именно проверяет каждый адрес
+## Тома
 
-[Traefik (см. deploy/docker-compose.traefik.yml)](../deploy/docker-compose.traefik.yml) выбирает получателя по пути. Для страниц запрос дойдёт до [Nginx фронтенда](../frontend/nginx.conf), который раздаёт собранные файлы. `/api/` идёт в FastAPI, `/grafana/` — в Grafana. Для диагностики удобно двигаться от простого запроса к полной цепочке:
+| Том | Что хранит |
+|---|---|
+| `tsdb_data` | PostgreSQL |
+| `redis_data` | Redis |
+| `chroma_data` | ChromaDB |
+| `prometheus_data` | TSDB Prometheus (retention 24h) |
+| `loki_data` | Логи Loki |
+| `grafana_data` | Конфигурация Grafana |
+| `promtail_positions` | Позиции чтения логов |
+| `hf_cache` | Кэш HuggingFace (модели эмбеддингов и локальной LLM) |
+
+## SSL-сертификаты
+
+Сертификаты Минцифры лежат в `deploy/certs/` и монтируются в `/certs`
+контейнеров `api` и `analyzer` read-only. `deploy/entrypoint-ca.sh` при старте
+собирает `/tmp/ca-bundle.crt` из системных CA и `/certs/*.crt`;
+`REQUESTS_CA_BUNDLE` и `SSL_CERT_FILE` указывают на бандл. Подробности —
+[ADR 020](adr/020-ca-bundle-ssl.md).
+
+## Что проверяет каждый адрес
 
 | Адрес | Что должно произойти | Чего это ещё не доказывает |
 |---|---|---|
 | `/health` | Процесс API отдаёт JSON | Что доступна база |
-| `/api/v1/metrics?limit=1` | API читает БД и возвращает массив | Что последняя запись свежая |
-| `/api/v1/metrics/latest/cpu.percent` | Последний замер либо `null` | Что сборщик регулярно обновляет ряд; сравните время дважды |
-| `/metrics` на порту 80 | Текстовые метрики HTTP-сервиса | Что работает экспорт Collector |
-| `/metrics` на порту 9109 | Текстовые метрики Collector | Что все его фоновые задачи работают |
-| `/api/v1/incidents` | Результаты анализа из БД | Что доставлены уведомления |
+| `/api/v1/status` | Статусы БД, Redis, ChromaDB, LLM, Telegram | Что данные свежие |
+| `/api/v1/metrics?limit=1` | API читает БД | Что запись свежая |
+| `/api/v1/metrics/latest/cpu.percent` | Последний замер или `null` | Регулярность сбора |
+| `/metrics` | Метрики HTTP-сервиса API | Что работает Collector |
+| `collector:9109/metrics` | Метрики Collector | Что все фоновые задачи живы |
+| `/api/v1/incidents` | Инциденты из БД | Что доставлены уведомления |
+| `/grafana/` | Дашборды Prometheus/Loki | Что SPA получает данные |
 
-Prometheus периодически запрашивает числовые показатели и хранит их историю. Promtail пересылает журналы в Loki. Grafana обращается к источникам и визуализирует результаты. React обращается к JSON API. Поэтому исправная панель Grafana и пустой список React не обязательно противоречат друг другу.
+Prometheus периодически запрашивает числовые показатели (`deploy/prometheus.yml`:
+jobs `infra-sentinel-api`, `infra-sentinel-collector`, `node-exporter`, интервал 10–15 с).
+Promtail читает логи контейнеров через Docker API и отправляет в Loki; из
+JSON-строки инцидента извлекаются метки `severity`, `incident_type`, `status`.
+Grafana провижинит datasources `Prometheus` и `Loki`.
 
-В `collector/main.py` и `analyzer/main.py` отдельная корутина обновляет файл-маркер. `gather(..., return_exceptions=True)` не перезапускает завершившуюся задачу. Проверяйте не только состояние контейнера, но и свежесть данных, а также журнал конкретного процесса. Для примеров используйте локальный стенд с синтетическими данными: GET-операции открыты для чтения, а часть внутренних портов опубликована для разработки.
+В `collector/main.py` и `analyzer/main.py` отдельная корутина обновляет
+файл-маркер `/tmp/*-alive`. `asyncio.gather(..., return_exceptions=True)` не
+перезапускает завершившуюся задачу — проверяйте не только статус контейнера,
+но и свежесть данных и журнал процесса.
+
+## CI/CD и деплой
+
+- GitHub Actions (`.github/workflows/ci.yml`): lint → test → docker-build
+  (api/collector/analyzer/frontend) → publish в Docker Hub (`latest` + `sha`) →
+  SSH-деплой в `/opt/infra-sentinel` (`git pull --ff-only`, `compose pull`,
+  `up -d --no-build`) → Telegram-уведомления. См.
+  [ADR 021](adr/021-ci-cd-docker-hub-deploy.md).
+- `./deploy/deploy.sh [--seed]` — локальный/серверный запуск с проверкой
+  `SENTINEL_DOMAIN`, сети Traefik и healthcheck до 90 секунд.
+- Профиль `debug` включает `pgadmin` (`docker compose --profile debug up -d pgadmin`).

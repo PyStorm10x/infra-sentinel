@@ -15,13 +15,15 @@ python -m uvicorn infra_sentinel.api.main:app --reload --port 8000
 - **Pydantic** описывает структуру данных и проверяет их во время выполнения. Сам Python не отклонит строку только потому, что аргумент помечен как `int`.
 - **SQLAlchemy** строит запросы и связывает строки БД с объектами Python. **asyncpg** передаёт команды PostgreSQL по сети.
 
-Откройте [main.py](../../infra_sentinel/api/main.py) с конца. `app = create_app()` вызывается при импорте модуля, а не при каждом запросе. Фабрика создаёт объект FastAPI, сохраняет настройки в `app.state.settings`, подключает группы маршрутов и сбор HTTP-метрик. Фабрику можно вызвать отдельно с другими настройками, например в тесте.
+Откройте [main.py](../../infra_sentinel/api/main.py) с конца. `app = create_app()` вызывается при импорте модуля, а не при каждом запросе. Фабрика создаёт объект FastAPI, сохраняет настройки в `app.state.settings`, подключает middleware `_restore_api_prefix`, группы маршрутов (`metrics`, `security`, `incidents`, `anomalies`, `status`, `settings`, `docs`) и сбор HTTP-метрик (`/metrics`). Фабрику можно вызвать отдельно с другими настройками, например в тесте.
 
-В `lifespan` код до `yield` выполняется при старте экземпляра приложения, после — при завершении. Здесь это сообщения о запуске и остановке. Не путайте этот `yield` с выдачей сессии **на один запрос** в `get_db_session`.
+В `lifespan` код до `yield` выполняется при старте экземпляра приложения, после — при завершении. При старте создаётся `app.state.embedder = create_embedder(settings)` и запускается фоновая задача `_background_reindex`: переиндексация ChromaDB (`reindex_chroma`) и индексация документации (`index_docs`) выполняются в двух независимых `try/except`, чтобы сбой одной не блокировал другую. При остановке задача отменяется с ожиданием до 5 секунд. Не путайте этот `yield` с выдачей сессии **на один запрос** в `get_db_session`.
+
+Middleware `_restore_api_prefix` нужен из-за Traefik: роутер `sentinel-api` снимает префикс `/api` (`stripPrefix`), поэтому запрос `GET /api/v1/incidents` приходит в FastAPI как `/v1/incidents`. Middleware возвращает `/api` путям, начинающимся с `/v1` (и ровно `/v1`), чтобы работали маршруты, Swagger и прямые вызовы без Traefik.
 
 ## 2. Как найти обработчик по URL
 
-Откройте `/docs` на сервере API (порт 8000 локально, 80 через Compose). Swagger UI строит формы по `/openapi.json`. Выберите `GET /api/v1/incidents`, нажмите **Try it out**, задайте `status=OPEN`, `limit=5`, затем **Execute**. Получится запрос:
+Откройте `/docs` на сервере API (порт 8000 локально, через Traefik — `/docs` на домене). Swagger UI строит формы по `/openapi.json`. Выберите `GET /api/v1/incidents`, нажмите **Try it out**, задайте `status=OPEN`, `limit=5`, затем **Execute**. Получится запрос:
 
 ```http
 GET /api/v1/incidents?status=OPEN&limit=5 HTTP/1.1
@@ -49,6 +51,15 @@ GET /api/v1/incidents?status=OPEN&limit=5 HTTP/1.1
 | `session: AsyncSession = Depends(get_db_session)` | Результат другой функции | Клиент сессию не передаёт |
 
 `str | None` перечисляет допустимые типы. Именно значение по умолчанию разрешает опустить параметр. `ge` и `le` задают включительные границы. У `status` есть текстовое описание, но нет перечисления допустимых строк: неизвестный статус может дать пустой список, а не ошибку валидации.
+
+### Дополнительные эндпоинты и фоновые задачи
+
+- **`GET /api/v1/metrics/aggregate`** — агрегация временных рядов через `time_bucket` (10s/1m/5m/1h в зависимости от `hours`), `AVG/MAX/MIN`, группировка по bucket и host.
+- **`GET /api/v1/status`** — проверка БД, Redis, ChromaDB, LLM, Telegram и свежести данных collector/analyzer.
+- **`GET /api/v1/incidents/stream`** — SSE из Redis Pub/Sub `sentinel.incidents.new` с keep-alive каждые 15 секунд и заголовками `Cache-Control: no-cache`, `X-Accel-Buffering: no`.
+- **`POST /api/v1/incidents/search`** — семантический поиск top-5 в ChromaDB + опциональный ответ GigaChat.
+- **`POST /api/v1/settings/embedding-provider`** (admin) — меняет `settings.embedding_provider`/`local_embedding_model`, пересоздаёт `app.state.embedder = create_embedder(settings)` и ставит `_reindex_after_switch` в `BackgroundTasks`. Фоновая задача под `asyncio.Lock` проверяет актуальность embedder'а, запускает `reindex_chroma(force=True)` (при `DimensionMismatchError` — с `recreate=True`) и `index_docs(force=True)`.
+- **`POST /api/v1/docs/ask`** — RAG-чат по документации: эмбеддинг вопроса через `app.state.embedder`, поиск top-4 в `project_docs`, при несовпадении `stored_id` с фактическим провайдером — фоновая переиндексация `docs/`, генерация GigaChat-2 (`engine="gigachat"`) или `LocalLLM` (`engine="local"`). Подробно — [ADR 017](../adr/017-docs-rag-chat-local-llm.md).
 
 ## 3. Что происходит в обработчике
 

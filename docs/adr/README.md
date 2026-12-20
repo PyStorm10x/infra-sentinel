@@ -17,3 +17,11 @@
 | [ADR 011](011-frontend-spa.md) | Фронтенд как SPA (React + Vite + TanStack Query) | accepted | 2026-12-14 |
 | [ADR 012](012-access-model.md) | Модель доступа «Публичное чтение + API-ключ на мутации» | accepted | 2026-12-14 |
 | [ADR 013](013-nginx-grafana-subpath.md) | Единая точка входа nginx и Grafana за под-путем /grafana/ | accepted | 2026-12-14 |
+| [ADR 014](014-embedder-abstraction-local-fallback.md) | Абстракция провайдеров эмбеддингов и локальный fallback | accepted | 2026-12-20 |
+| [ADR 015](015-embedder-metadata-auto-reindex.md) | Метаданные эмбеддера в ChromaDB и авто-переиндексация | accepted | 2026-12-20 |
+| [ADR 016](016-batched-incremental-reindex.md) | Батчевая и инкрементальная переиндексация ChromaDB | accepted | 2026-12-20 |
+| [ADR 017](017-docs-rag-chat-local-llm.md) | RAG-чат по документации и локальная LLM | accepted | 2026-12-20 |
+| [ADR 018](018-deterministic-pattern-matching.md) | Детерминированные правила вместо LLM для известных паттернов | accepted | 2026-12-20 |
+| [ADR 019](019-adaptive-event-aggregation.md) | Адаптивная агрегация событий безопасности | accepted | 2026-12-20 |
+| [ADR 020](020-ca-bundle-ssl.md) | Объединённый CA-бандл для GigaChat и HuggingFace | accepted | 2026-12-20 |
+| [ADR 021](021-ci-cd-docker-hub-deploy.md) | CI/CD через GitHub Actions, Docker Hub и SSH-деплой | accepted | 2026-12-20 |

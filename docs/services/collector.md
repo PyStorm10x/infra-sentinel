@@ -11,7 +11,23 @@ Collector работает постоянно. В отличие от FastAPI, �
 3. `Thread(..., daemon=True)` запускает синхронный HTTP-сервер для Prometheus отдельно. Без потока `serve_forever()` занял бы управление и до запуска сборщиков дело бы не дошло.
 4. `asyncio.gather` планирует обновление маркера, сбор метрик и чтение журнала. `await asyncio.sleep(...)` отдаёт управление другим задачам, в отличие от `time.sleep(...)`.
 
-Задачи в одном цикле событий не работают одновременно на разных ядрах. Например, вызов `psutil.cpu_percent(interval=1)` синхронно ждёт около секунды. На это время другие корутины в том же потоке тоже ждут. Для переноса блокирующего вызова в поток существует `await asyncio.to_thread(psutil.cpu_percent, interval=1)`; это пример возможного изменения, не текущая реализация.
+Задачи в одном цикле событий не работают одновременно на разных ядрах. Блокирующие вызовы `psutil` в текущей реализации выполняются через `await asyncio.to_thread(...)`, чтобы не останавливать цикл событий (чтение `cpu_percent`, дисковых и сетевых счётчиков).
+
+### Какие метрики собираются
+
+`MetricsCollector.collect_one_cycle()` записывает в БД и экспортирует в Prometheus:
+
+- `cpu.percent`, `cpu.frequency.mhz` (max/min), `cpu.percent.per_core` (метка `core`);
+- `system.load_average` (метка `period`: 1m/5m/15m);
+- `memory.total_mb`, `memory.used_mb`, `memory.available_mb`, `memory.percent`;
+- `swap.total_mb`, `swap.used_mb`, `swap.percent`;
+- `disk.usage.percent`, `disk.free_mb` (метки `device`, `mountpoint`);
+- `disk.read_bytes`, `disk.write_bytes`, `disk.read_count`, `disk.write_count`;
+- `network.bytes_sent`, `network.bytes_recv`, `network.packets_sent`,
+  `network.packets_recv`, `network.errin`, `network.errout`;
+- `network.connections` (метка `state`: established/listen/time_wait/close_wait).
+
+Интервал цикла — `METRICS_INTERVAL_SECONDS` (по умолчанию 30 с), хост берётся из `COLLECTOR_HOST` или `socket.gethostname()`. В метки добавляются `source: collector` и `host`. `export_prometheus()` обновляет `Gauge` и инкрементирует `Counter` (отрицательные дельты пропускаются), `COLLECTOR_UP` равен 1 во время работы.
 
 ## Пример: занято 60% памяти
 
@@ -47,7 +63,9 @@ print(match.groupdict())
 
 `\s+` допускает один или несколько пробельных символов, `\S+` захватывает непробельную последовательность. `(?P<host>...)` даёт группе имя. Среди результатов будут `host='demo'`, `user='alex'`, `source_ip='192.0.2.7'`. Даже номер порта пока строка. `_parse_line` оставляет только нужные поля и исходную строку; имя шаблона становится `event_type`. Первый подходящий шаблон завершает поиск.
 
-`_map_severity` присвоит этому событию `INFO`. Это уровень исходной записи, не оценка будущего инцидента. `_save_event` ищет совпадение по `raw_log` за последние 60 секунд, иначе записывает `SecurityEvent` и увеличивает счётчик. Это временная проверка повторов, не ограничение уникальности в БД. Исходный `timestamp_str` извлекается, но при создании объекта сейчас не передаётся. Для хронологии различайте время журнала и время сохранения.
+`_map_severity` присвоит этому событию `INFO`. `WARNING` получают `ssh_failed_login` и `ssh_invalid_user`, остальные типы (`ssh_accepted_login`, `sudo_command`, `session_opened`) — `INFO`. Это уровень исходной записи, не оценка будущего инцидента. `_save_event` ищет совпадение по `raw_log` за последние 60 секунд, иначе записывает `SecurityEvent` и увеличивает счётчик `SECURITY_EVENTS_TOTAL`. Это временная проверка повторов, не ограничение уникальности в БД. Исходный `timestamp_str` извлекается, но при создании объекта сейчас не передаётся. Для хронологии различайте время журнала и время сохранения.
+
+Шаблоны `PATTERNS` рассчитаны на формат syslog (`Mar  8 09:15:00`) и journald (ISO-8601: timestamp берётся как `\S+`). Парсер проверяет шаблоны по порядку и останавливается на первом совпадении; при наличии `invalid_user` пользователь берётся из него.
 
 ## Почему файл растёт, а список событий пуст
 

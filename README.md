@@ -11,8 +11,9 @@
 **Live demo:** https://infrasentineldev.duckdns.org/
 
 Infra-Sentinel собирает метрики хостов и security-события, находит аномалии через
-Isolation Forest, разбирает инциденты с помощью GigaChat и контекста MITRE ATT&CK,
-уведомляет дежурного через Telegram и отдаёт React SPA, Swagger UI, Grafana,
+Isolation Forest, агрегирует серии однотипных событий, разбирает инциденты
+детерминированными правилами и GigaChat с контекстом MITRE ATT&CK (или локальной
+LLM), уведомляет дежурного через Telegram и отдаёт React SPA, Swagger UI, Grafana,
 Prometheus и Loki через единую точку входа Traefik.
 
 ## Оглавление
@@ -46,17 +47,28 @@ Prometheus и Loki через единую точку входа Traefik.
 
 - **ML-детекция аномалий** — Isolation Forest помечает выбросы CPU, памяти,
   диска и сети и превращает их в записи `Anomaly`.
-- **LLM-анализ инцидентов** — GigaChat классифицирует событие, объясняет риск
-  и рекомендует реакцию. При недоступности LLM инцидент всё равно создаётся
-  с флагом `llm_fallback=true` (graceful degradation).
+- **Гибридный разбор инцидентов** — известные типы событий (`ssh_failed_login`,
+  `sudo_command` и др.) обрабатываются детерминированными правилами
+  `KNOWN_PATTERNS` без вызова LLM (~70–80% экономии токенов); серии однотипных
+  WARNING-событий агрегируются с адаптивным окном (5/15/30/60 мин) в один
+  инцидент с массивом `raw_event_ids`. Нестандартные события и аномалии
+  разбирает GigaChat-2; при недоступности LLM инцидент создаётся с
+  `llm_fallback=true` (graceful degradation).
 - **MITRE ATT&CK** — каждый инцидент привязан к технике и тактике; UI
   диплинкует на `attack.mitre.org`.
 - **Telegram-алерты** — HIGH и CRITICAL инциденты уходят в чат. Если бот не
   настроен — доставка корректно пропускается.
-- **RAG-поиск** — ChromaDB хранит embeddings инцидентов и контекст MITRE;
-  работает семантический поиск с опциональным ответом GigaChat.
+- **Эмбеддинги: локальные и облачные** — `intfloat/multilingual-e5-large` на
+  CPU, GigaChat с локальным fallback или переключение провайдера в рантайме
+  через `/about` / `POST /api/v1/settings/embedding-provider` с фоновой
+  переиндексацией ChromaDB.
+- **RAG-поиск** — ChromaDB хранит эмбеддинги инцидентов, техники MITRE и
+  документацию проекта (`project_docs`); работает семантический поиск и
+  RAG-чат по документации на `/about` (GigaChat или локальная Qwen2.5-0.5B).
 - **Live SSE-лента** — новые инциденты публикуются через Redis Pub/Sub и
   стримятся в браузер через Server-Sent Events, без polling.
+- **Наблюдаемость** — Prometheus-метрики API, Collector и node-exporter,
+  Loki + Promtail для логов, Grafana с провижинингом datasources.
 
 ## Архитектура
 
@@ -72,11 +84,13 @@ flowchart LR
     API --> R[(Redis)]
     API --> C[(ChromaDB)]
     API --> LLM[GigaChat API]
+    API --> LOC[LocalLLM Qwen2.5-0.5B]
+    API --> EMB[Embedder: GigaChat / Local e5 / Fallback]
 
     COL[Collector] --> DB
-    COL --> R
     AN[Analyzer] --> DB
     AN --> C
+    AN --> EMB
     AN --> LLM
     AN -->|sentinel.incidents.new| R
     AN --> TG[Telegram Bot API]
@@ -101,9 +115,9 @@ Grafana работает с `GF_SERVER_SERVE_FROM_SUB_PATH=true` под `/grafan
 | Backend | FastAPI, SQLAlchemy 2 async, Pydantic v2 | REST API, SSE, валидация |
 | База | PostgreSQL + TimescaleDB | Метрики, события, инциденты |
 | Кэш / шина | Redis 7 | Pub/Sub для live-инцидентов и событий |
-| AI | GigaChat API | Анализ инцидентов и embeddings |
+| AI | GigaChat API, Qwen2.5-0.5B (локально), sentence-transformers | Анализ инцидентов, эмбеддинги, RAG-чат |
 | ML | scikit-learn (Isolation Forest) | Детекция аномалий |
-| Vector store | ChromaDB | MITRE RAG и семантический поиск |
+| Vector store | ChromaDB | MITRE RAG, семантический поиск, документация |
 | Frontend | React 19, Vite, TypeScript, TanStack Query | SPA-дашборд |
 | Графики | Recharts | CPU / memory / severity / events |
 | Наблюдаемость | Prometheus, Loki, Promtail, Grafana | Метрики и логи |
@@ -125,6 +139,10 @@ Grafana работает с `GF_SERVER_SERVE_FROM_SUB_PATH=true` под `/grafan
 | postgres | 5432 | внутренний |
 | redis | 6379 | внутренний |
 | pgadmin | 80 | только профиль `--profile debug` |
+
+В `api` и `analyzer` монтируются сертификаты Минцифры (`/certs`), а
+`deploy/entrypoint-ca.sh` собирает объединённый CA-бандл `/tmp/ca-bundle.crt`
+для GigaChat и HuggingFace. Модели кэшируются в volume `hf_cache`.
 
 ## Запуск
 
@@ -293,7 +311,7 @@ chmod +x deploy/deploy.sh
 
 1. Валидирует `deploy/.env` (`SENTINEL_DOMAIN` задан, файл существует).
 2. Проверяет, что Docker-сеть `$TRAEFIK_NETWORK` существует.
-3. `docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build`.
+3. `docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build`.
 4. В retry-loop до 90 секунд ждёт `https://$SENTINEL_DOMAIN/health`.
 5. Печатает ссылки: SPA, Swagger, Grafana.
 
@@ -349,14 +367,14 @@ docker compose -f deploy/docker-compose.yml \
 ```bash
 ./deploy/deploy.sh --seed
 # или, если стек уже поднят:
-docker compose -f deploy/docker-compose.yml --profile demo exec api \
-  python -m scripts.seed_demo
-docker compose -f deploy/docker-compose.yml --profile demo exec api \
-  python -m scripts.index_incidents
+docker compose -f deploy/docker-compose.yml exec -T api python -m scripts.seed_demo
+docker compose -f deploy/docker-compose.yml exec -T api python -m scripts.index_incidents
 ```
 
 Сид идемпотентен (проверка по `timestamp + metric_name + host`) и работает
-только через ORM, без сырого SQL.
+только через ORM, без сырого SQL. При обычном старте API документация `docs/`
+индексируется в `project_docs` автоматически; инциденты — инкрементально через
+`scripts/reindex_chroma.py`.
 
 ## Модель доступа
 
@@ -365,8 +383,9 @@ docker compose -f deploy/docker-compose.yml --profile demo exec api \
 
 | Метод | Эндпоинты | API-ключ |
 |---|---|---|
-| GET | `/health`, `/api/v1/status`, `/api/v1/metrics`, `/api/v1/anomalies`, `/api/v1/security/events`, `/api/v1/incidents`, `/api/v1/incidents/{id}`, `/api/v1/incidents/{id}/comments`, `/api/v1/incidents/export.csv`, `/api/v1/incidents/stream` | нет |
-| POST | `/api/v1/metrics`, `/api/v1/incidents/{id}/acknowledge`, `/api/v1/incidents/{id}/false-positive`, `/api/v1/incidents/bulk-acknowledge`, `/api/v1/incidents/{id}/comments`, `/api/v1/incidents/simulate`, `/api/v1/incidents/search` | `X-API-Key` |
+| GET | `/health`, `/api/v1/status`, `/api/v1/metrics`, `/api/v1/metrics/aggregate`, `/api/v1/metrics/latest/{metric_name}`, `/api/v1/anomalies`, `/api/v1/security/events`, `/api/v1/security/events/stats/summary`, `/api/v1/incidents`, `/api/v1/incidents/{id}`, `/api/v1/incidents/{id}/comments`, `/api/v1/incidents/export.csv`, `/api/v1/incidents/stream`, `/api/v1/settings/embedding-provider` | нет |
+| POST | `/api/v1/incidents/search`, `/api/v1/docs/ask` | нет |
+| POST | `/api/v1/metrics`, `/api/v1/incidents/{id}/acknowledge`, `/api/v1/incidents/{id}/false-positive`, `/api/v1/incidents/bulk-acknowledge`, `/api/v1/incidents/{id}/comments`, `/api/v1/incidents/simulate`, `/api/v1/settings/embedding-provider` | `X-API-Key` |
 
 ```bash
 curl -X POST \
@@ -392,6 +411,13 @@ curl -X POST \
    что у списка инцидентов.
 8. `POST /api/v1/incidents/search` — семантический поиск по инцидентам через
    ChromaDB + опциональный ответ GigaChat.
+9. `POST /api/v1/docs/ask` и `/about` — RAG-чат по документации с двумя
+   движками: GigaChat-2 и локальная Qwen2.5-0.5B на CPU.
+10. `GET/POST /api/v1/settings/embedding-provider` — переключение провайдера
+    эмбеддингов с фоновой переиндексацией ChromaDB.
+11. `GET /api/v1/metrics/aggregate` — агрегация метрик по `time_bucket` для
+    графиков Dashboard.
+12. `GET /api/v1/anomalies` — список аномалий Isolation Forest.
 
 ## Разработка
 
@@ -416,10 +442,12 @@ npm run dev
 - [Обзор архитектуры](docs/architecture/overview.md)
 - [Модель данных](docs/data-model.md)
 - [API reference](docs/api/api-reference.md)
-- [Killer features](docs/features.md)
+- [Возможности платформы](docs/features.md)
+- [Конфигурация](docs/configuration.md)
+- [База знаний по стеку](docs/knowledge/README.md)
+- [Контент для SOC: мониторинг, инциденты, MITRE, SSH](docs/monitoring-basics.md)
 - [Индекс ADR](docs/adr/README.md)
 - [Индекс документации для разработчика](docs/INDEX.md)
-- [Audit report](docs/audit-report.md)
 
 ## Лицензия
 

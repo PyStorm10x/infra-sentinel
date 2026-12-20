@@ -128,4 +128,16 @@ disk_usage_percent{host="server2",mountpoint="/"} 33.5
 - `infra_sentinel/collector/metrics_export.py` — определение метрик
 - `infra_sentinel/collector/metrics.py` — обновление значений
 - `infra_sentinel/collector/main.py` — HTTP-сервер метрик
-- `deploy/prometheus.yml` — конфигурация scrape-целев
+- `deploy/prometheus.yml` — конфигурация scrape-целей
+
+### Актуализация (2026-12-20)
+
+- Добавлены метрики Analyzer и API: `anomalies_total{metric_name,host}`,
+  `incidents_total{severity}`, `incidents_pattern_matched_total{event_type}`,
+  `incidents_llm_called_total{event_type}`,
+  `incidents_aggregated_events_total{window,min_count}`,
+  `incidents_aggregated_groups_total`, а также `collector_up`.
+- HTTP-метрики API отдаются через `prometheus-fastapi-instrumentator` на
+  `/metrics`; Collector — на `:9109/metrics`; Prometheus опрашивает также
+  `node-exporter:9100` (`deploy/prometheus.yml`).
+- Retention Prometheus — 24 часа, включён `--web.enable-lifecycle`.

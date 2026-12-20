@@ -20,7 +20,7 @@ npm ci
 | Где работает API | Как запустить Vite из `frontend/` |
 |---|---|
 | Uvicorn на порту 8000 | `npm run dev` |
-| Полный Compose, вход через Nginx на порту 80 | В PowerShell: `$env:API_TARGET='http://localhost'; npm run dev` |
+| Полный Compose, вход через Traefik/nginx | В PowerShell: `$env:API_TARGET='http://localhost'; npm run dev` |
 | Тот же Compose в Bash | `API_TARGET=http://localhost npm run dev` |
 
 Откройте адрес из терминала, обычно `http://localhost:5173/incidents`. Порт 80 показывает собранную версию, не ваши текущие правки. Если API не запущен, Vite всё равно отдаст интерфейс, но запросы данных завершатся ошибкой.
@@ -37,9 +37,26 @@ npm ci
 | [src/main.tsx](src/main.tsx) | `createRoot`, общие стили, маршрутизация и кэш запросов |
 | [src/App.tsx](src/App.tsx) | `Route` связывает путь с компонентом. Неизвестный путь возвращает на главную |
 | [src/pages.ts](src/pages.ts) | `PAGES` — подписи и ссылки для меню, не регистрация маршрутов |
-| [MainLayout.tsx](src/components/layout/MainLayout.tsx) | Общая оболочка; `Outlet` — место для выбранной страницы |
-| [IncidentsPage.tsx](src/pages/IncidentsPage.tsx) | Фильтры, загрузка, таблица и подтверждение |
-| [services/api.ts](src/services/api.ts) | Настройка Axios, интерфейсы данных и допустимые строковые значения |
+| [MainLayout.tsx](src/components/layout/MainLayout.tsx) | Общая оболочка; `Outlet` — место для выбранной страницы, `ApiKeyGate` |
+| [IncidentsPage.tsx](src/pages/IncidentsPage.tsx) | Фильтры, таблица, подтверждение, bulk-ack, семантический поиск |
+| [services/api.ts](src/services/api.ts) | Настройка Axios, интерцептор `X-API-Key` из `localStorage`, интерфейсы данных |
+
+### Страницы SPA
+
+| Маршрут | Компонент | Назначение |
+|---|---|---|
+| `/dashboard` | `DashboardPage` | KPI, графики Recharts, фильтры времени и источника, SSE |
+| `/incidents` | `IncidentsPage` | Список с фильтрами, CSV, симуляция, bulk-ack, семантический поиск |
+| `/incidents/:id` | `IncidentDetailPage` | Детали, связанные события, комментарии, false-positive |
+| `/metrics` | `MetricsPage` | Графики метрик и аномалий |
+| `/events` | `EventsPage` | Журнал security-событий |
+| `/health` | `HealthPage` | Статус компонентов, свежесть collector/analyzer, карточка embedder |
+| `/about` | `AboutPage` | Витрина: стек, возможности, ADR, переключатель эмбеддингов, RAG-чат |
+
+На `/about` расположены две кнопки RAG-чата на всю ширину колонок:
+«Спросить GigaChat о проекте» и «Спросить локальную модель». Обе вызывают
+`askDocs(question, engine)` → `POST /api/v1/docs/ask`; для `local` таймаут
+увеличен до 120 секунд.
 
 `.ts` — TypeScript, `.tsx` позволяет ещё и JSX: разметку внутри кода. Компонент — функция, которая возвращает описание интерфейса. React вызывает её при изменении состояния и обновляет необходимые части DOM (дерева элементов в браузере). В режиме разработки `StrictMode` может вызывать функцию повторно. Не отправляйте POST прямо в теле компонента.
 
@@ -83,7 +100,7 @@ function IncidentTitle({ title, count }: { title: string; count: number }) {
 
 `useQuery` читает состояние, `useMutation` запускает изменение по действию пользователя. На странице инцидентов `acknowledge(id)` отправляет POST с `acknowledged_by: 'web-ui'`. После успеха `invalidateQueries({ queryKey: ['incidents'] })` помечает устаревшими все выборки с этим началом ключа и обновляет активные. Поэтому подтверждённая строка исчезнет из списка `OPEN`, но останется в общем списке.
 
-**Особенность текущей реализации.** Страницы импортируют [src/services/api.ts](src/services/api.ts). Обработчик ключа из `localStorage` описан в другом экземпляре Axios — [src/api.ts](src/api.ts). Запись из [ApiKeyGate](src/components/ApiKeyGate.tsx) сама по себе не подключает этот обработчик к клиенту страницы. Ввод ключа не гарантирует повторную отправку POST. Прокси Vite может скрыть различие при разработке; в статической сборке он не работает. Проверяйте результат операции по HTTP-статусу и следующему GET, не копируйте секретные заголовки в отчёты.
+**Где хранится ключ.** Страницы используют [src/services/api.ts](src/services/api.ts): интерцептор запроса подставляет `X-API-Key` из `localStorage['admin_api_key']`, а интерцептор ответа при `401` удаляет ключ и показывает форму [ApiKeyGate](src/components/ui/ApiKeyGate.tsx) (подключена в `MainLayout`, `DashboardPage`, `IncidentsPage`, `IncidentDetailPage`). При разработке прокси Vite также может подставлять `ADMIN_API_KEY` на своей стороне — это значение не попадает в бандл. В production ключ передаёт браузер; не копируйте секретные заголовки в отчёты.
 
 ## 5. Практические изменения
 
@@ -109,19 +126,13 @@ function IncidentTitle({ title, count }: { title: string; count: number }) {
 
 Общие правила находятся в [index.css](src/index.css), подключённом из `main.tsx`. На страницах есть и локальные объекты `CSSProperties`. Для таблицы начните с `tdStyle` и `thStyle`, для полей — с `selectStyle`. В `style={{ marginBottom: 12 }}` внешние скобки открывают выражение JSX, внутренние создают объект. CSS-свойство `margin-bottom` пишется как `marginBottom`, а число 12 здесь означает пиксели. Для CSS-класса используется `className`, например `<span className="incident-owner">`. Если новое правило не видно, в **Elements → Styles** проверьте, не перекрывает ли его встроенный `style`.
 
-### Добавить страницу «О системе»
+### Добавить страницу
 
-1. Создайте `src/pages/AboutPage.tsx` с именованным экспортом:
-
-   ```tsx
-   export function AboutPage() {
-     return <h2>О системе</h2>
-   }
-   ```
-
-2. В `App.tsx` добавьте `import { AboutPage } from './pages/AboutPage'`, а внутрь маршрута с `MainLayout` — `<Route path="/about" element={<AboutPage />} />`.
-3. В `PAGES` в `pages.ts` добавьте `{ name: 'О системе', path: '/about' },`.
-4. Проверьте переход из меню, прямой ввод `/about`, обновление страницы и кнопку «Назад». Если работает только прямой ввод — проверьте `PAGES`. Если ссылка ведёт на главную — проверьте `Route` и совпадение путей.
+1. Создайте `src/pages/NewPage.tsx` с именованным экспортом `export function NewPage() { ... }`.
+2. В `App.tsx` добавьте импорт и маршрут внутри `MainLayout`: `<Route path="/new" element={<NewPage />} />`.
+3. В `PAGES` в `pages.ts` добавьте `{ name: 'Новая страница', path: '/new' }` — подпись и ссылку в меню.
+4. Проверьте переход из меню, прямой ввод `/new`, обновление страницы и кнопку «Назад». Если работает только прямой ввод — проверьте `PAGES`. Если ссылка ведёт на главную — проверьте `Route` и совпадение путей.
+5. Неизвестные пути перенаправляются на `/dashboard`.
 
 ## 6. Проверка и сборка
 
@@ -135,6 +146,6 @@ npm run preview
 
 Oxlint проверяет правила кода. `build` сначала запускает TypeScript (`tsc -b`), затем Vite создаёт статические файлы в `dist/`. Работающий dev-сервер не гарантирует прохождения проверки типов. `preview` позволяет осмотреть результат сборки, но не проверяет конфигурацию Nginx. Не редактируйте `dist/` вручную: следующая сборка заменит содержимое.
 
-Для проверки именно контейнера из **корня репозитория**: `docker compose -f deploy/docker-compose.yml up -d --build frontend`. Если полный стек уже запущен, сравните экран на порту 80 с Vite. При прямой загрузке `/metrics` учитывайте совпадение пути с экспортом Prometheus в [общем Nginx](../deploy/nginx.conf): переход внутри SPA и запрос документа при перезагрузке обрабатываются по-разному.
+Для проверки именно контейнера из **корня репозитория**: `docker compose -f deploy/docker-compose.yml up -d --build frontend`. Внутри контейнера [nginx.conf](nginx.conf) отдаёт статику SPA (`try_files $uri $uri/ /index.html`) и проксирует `/api/` и `/health` на `api:8000`. Внешний маршрут `/metrics` обслуживает FastAPI через Traefik (лейбл `sentinel-docs`), поэтому страница SPA `/metrics` и запрос документа `/metrics` не конфликтуют: первый идёт на `frontend:80`, второй — на `api:8000`.
 
 Дальше: [компоненты React](https://react.dev/learn) · [основы TypeScript](https://www.typescriptlang.org/docs/handbook/2/everyday-types.html) · [ключи TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/query-keys) · [настройка Vite](https://vite.dev/config/server-options.html).

@@ -28,7 +28,7 @@
      Also, nginx cannot dynamically rotate keys. And the key would be sent over
      the network twice (nginx→backend and client→nginx), increasing attack surface.
    − Отклонено: ключ должен храниться у клиента, он подставляется при каждом
-     запросе из localStorage, как реализовано в frontend/src/api.ts.
+     запросе из localStorage интерцептором в `frontend/src/services/api.ts`.
 
 3. **Полноценная аутентификация (сессии, JWT)**
    − Преимущество: Стандартный подход, возможность рола management.
@@ -94,6 +94,26 @@ api.interceptors.request.use((config) => {
 - `infra_sentinel/api/routers/metrics.py` — POST защищен, GET публичен
 - `infra_sentinel/api/routers/incidents.py` — POST acknowledge защищен
 - `infra_sentinel/api/routers/security.py` — GET события публичны
-- `frontend/src/services/api.ts` — интерцептор подставляет ключ из localStorage
-- `frontend/src/components/ApiKeyGate.tsx` — форма ввода ключа
+- `frontend/src/services/api.ts` — axios-клиент
+- `frontend/src/components/ui/ApiKeyGate.tsx` — форма ввода ключа
 - `docs/adr/007-timing-safe-api-key-comparison.md` — безопасное сравнение ключей
+
+### Актуализация (2026-12-20)
+
+Список защищённых (admin) эндпоинтов расширен:
+
+| Эндпоинт | Метод | Ключ |
+|---|---|---|
+| `/api/v1/metrics` | POST | `X-API-Key` |
+| `/api/v1/incidents/{id}/acknowledge` | POST | `X-API-Key` |
+| `/api/v1/incidents/{id}/false-positive` | POST | `X-API-Key` |
+| `/api/v1/incidents/bulk-acknowledge` | POST | `X-API-Key` |
+| `/api/v1/incidents/{id}/comments` | POST | `X-API-Key` |
+| `/api/v1/incidents/simulate` | POST | `X-API-Key` |
+| `/api/v1/settings/embedding-provider` | POST | `X-API-Key` |
+
+Публичными остаются все GET-эндпоинты, а также `POST /api/v1/incidents/search`
+(семантический поиск) и `POST /api/v1/docs/ask` (RAG-чат по документации).
+Ключ в `frontend/src/services/api.ts` подставляется интерцептором из
+`localStorage['admin_api_key']`; в production ключ также может подставляться
+на стороне nginx/Vite-прокси из переменной окружения, не попадая в бандл.

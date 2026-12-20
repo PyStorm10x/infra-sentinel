@@ -63,7 +63,17 @@ nginx (порт 80) → grafana ( дашборды, /grafana/)
 ### Связанные файлы
 
 - `frontend/` — исходный код React-приложения на Vite + TanStack Query
-- `deploy/nginx.conf` — секция `location /` проксирует на frontend:80
-- `deploy/docker-compose.yml` — frontend контейнер не exposes порты наружу
-- `frontend/src/api.ts` — axios-клиент с интерцепторами ключа
-- `frontend/src/components/ApiKeyGate.tsx` — форма ввода ключа после 401
+- `frontend/nginx.conf` — статика SPA и проксирование `/api/` и `/health`
+  на `api:8000` (образец кладётся в `/etc/nginx/templates/`)
+- `deploy/docker-compose.yml` — frontend и Traefik-лейблы
+- `frontend/src/services/api.ts` — axios-клиент (базовый URL `/api/v1`)
+- `frontend/src/components/ui/ApiKeyGate.tsx` — форма ввода ключа после 401
+
+### Актуализация (2026-12-20)
+
+- Единая точка входа — Traefik (лейблы в `deploy/docker-compose.yml`), а не
+  общий nginx: Traefik снимает префикс `/api` и направляет `/` на frontend,
+  `/grafana` — на Grafana. Внутри frontend-контейнера nginx отдаёт статику и
+  проксирует `/api/` и `/health`.
+- Страницы SPA: `/dashboard`, `/incidents`, `/incidents/:id`, `/metrics`,
+  `/events`, `/health`, `/about`. Подробнее — [frontend/README.md](../../frontend/README.md).

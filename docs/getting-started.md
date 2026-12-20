@@ -1,6 +1,11 @@
 # Infra-Sentinel: первый запуск и устройство проекта
 
-Для первого знакомства достаточно открыть `/health`, затем `/docs` и сравнить ответ `GET /api/v1/incidents` с таблицей на странице «Инциденты». Ниже — запуск полного стека. Для работы с отдельными компонентами см. [варианты локального запуска](infrastructure.md), [путь запроса в FastAPI](services/api.md) и [настройку интерфейса](../frontend/README.md).
+Для первого знакомства достаточно открыть `/health`, затем `/docs` и сравнить
+ответ `GET /api/v1/incidents` с таблицей на странице «Инциденты». Ниже — запуск
+полного стека. Для работы с отдельными компонентами см.
+[варианты локального запуска](infrastructure.md),
+[путь запроса в FastAPI](services/api.md) и
+[настройку интерфейса](../frontend/README.md).
 
 ---
 
@@ -10,23 +15,24 @@
 
 | Тема | Почему важно | Где подтянуть |
 |------|-------------|---------------|
-| **Python 3.11+** | Основной язык проекта | [docs.python.org](https://docs.python.org/3/) |
-| **asyncio** | Все сервисы работают асинхронно | [Real Python asyncio](https://realpython.com/async-io-python/) |
-| **Docker + Docker Compose** | Весь стек запускается в контейнерах | [Docker docs](https://docs.docker.com/) |
-| **REST API** | API-сервис — основная точка взаимодействия | [MDN REST](https://developer.mozilla.org/en-US/docs/Glossary/REST) |
-| **SQL + PostgreSQL** | TimescaleDB — расширение PostgreSQL | [PostgreSQL tutorial](https://www.postgresql.org/docs/current/tutorial.html) |
+| **Python 3.11+** | Основной язык проекта | [knowledge/python.md](knowledge/python.md) |
+| **asyncio** | Все сервисы работают асинхронно | [knowledge/python.md](knowledge/python.md) |
+| **Docker + Docker Compose** | Весь стек запускается в контейнерах | [knowledge/docker-compose.md](knowledge/docker-compose.md) |
+| **REST API** | API-сервис — основная точка взаимодействия | [knowledge/fastapi.md](knowledge/fastapi.md) |
+| **SQL + PostgreSQL** | TimescaleDB — расширение PostgreSQL | [knowledge/postgresql-timescaledb.md](knowledge/postgresql-timescaledb.md) |
 
 ### Полезно знать
 
-| Тема | Зачем |
-|------|-------|
-| **FastAPI** | Фреймворк для API-сервиса |
-| **SQLAlchemy 2.0** | ORM для работы с БД |
-| **Pydantic v2** | Валидация данных, схемы |
-| **pytest + pytest-asyncio** | Фреймворк тестирования |
-| **Ruff** | Линтер и форматирователь |
-| **Isolation Forest** | ML-алгоритм для обнаружения аномалий |
-| **RAG (Retrieval-Augmented Generation)** | Подход к анализу инцидентов с LLM |
+| Тема | Зачем | Выжимка |
+|------|-------|---------|
+| **FastAPI** | Фреймворк для API-сервиса | [knowledge/fastapi.md](knowledge/fastapi.md) |
+| **Pydantic v2** | Валидация данных, настройки | [knowledge/pydantic.md](knowledge/pydantic.md) |
+| **SQLAlchemy 2.0** | ORM для работы с БД | [knowledge/sqlalchemy-async.md](knowledge/sqlalchemy-async.md) |
+| **pytest + pytest-asyncio** | Тестирование | [knowledge/git-ci-cd.md](knowledge/git-ci-cd.md) |
+| **Ruff** | Линтер и форматтер | [knowledge/git-ci-cd.md](knowledge/git-ci-cd.md) |
+| **Isolation Forest** | ML-алгоритм для обнаружения аномалий | [knowledge/ml-anomaly-detection.md](knowledge/ml-anomaly-detection.md) |
+| **RAG и эмбеддинги** | Поиск контекста для LLM | [knowledge/embeddings-rag.md](knowledge/embeddings-rag.md) |
+| **SOC / MITRE ATT&CK** | Доменные понятия | [knowledge/soc-security.md](knowledge/soc-security.md) |
 
 ---
 
@@ -34,9 +40,11 @@
 
 | Термин | Описание |
 |--------|----------|
-| **Collector** | Сервис, который собирает системные метрики (CPU, RAM, диск, сеть, load average) и парсит логи безопасности (`/var/log/auth.log`) |
-| **Analyzer** | Сервис, который ищет аномалии через ML (Isolation Forest) и анализирует инциденты через LLM (GigaChat) с RAG-поиском по MITRE ATT&CK |
-| **API** | REST-сервис на FastAPI — точка доступа ко всей системе, возвращает данные в JSON |
+| **Collector** | Собирает системные метрики (CPU, RAM, диск, сеть, load average) и парсит `/var/log/auth.log` |
+| **Analyzer** | Ищет аномалии (Isolation Forest), агрегирует события, применяет правила `KNOWN_PATTERNS` и разбирает нестандартные события через LLM + RAG |
+| **API** | REST-сервис на FastAPI: данные для SPA, SSE-лента, RAG-чат по документации, метрики Prometheus |
+| **Embedder** | Провайдер эмбеддингов: GigaChat, локальный sentence-transformers или fallback-цепочка |
+| **ChromaDB** | Векторное хранилище: `mitre_techniques`, `incidents`, `project_docs` |
 
 ---
 
@@ -44,48 +52,54 @@
 
 ### Шаг 1: Системные требования
 
-- Docker + Docker Compose
+- Docker + Docker Compose v2
 - Python 3.11+ (если запуск без Docker)
+- Node.js 20+ (для фронтенда)
+- ~4 ГБ RAM (локальные модели эмбеддингов и LLM)
 
 ### Шаг 2: Клонирование и настройка
 
 ```bash
 git clone <repo-url>
 cd infra-sentinel
-cp .env.example .env
+cp deploy/.env.example deploy/.env
 ```
 
-### Шаг 3: Заполнение переменных окружения в .env
+### Шаг 3: Заполнение переменных окружения
 
-Задайте собственные пароли и `ADMIN_API_KEY` для операций записи. Для проверки чтения API внешние сервисы не нужны. `GIGACHAT_AUTH_KEY` подключает модель, а `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID` нужны для уведомлений. См. [конфигурацию](configuration.md).
+Задайте собственные `ADMIN_API_KEY` и `SECRET_KEY`, а также
+`SENTINEL_DOMAIN`, `TRAEFIK_NETWORK`, `TRAEFIK_ENTRYPOINT`,
+`TRAEFIK_CERTRESOLVER` для сервера. Для локального запуска без Traefik
+достаточно дефолтов. `GIGACHAT_AUTH_KEY` подключает облачную LLM,
+`TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID` — уведомления. См.
+[конфигурацию](configuration.md).
 
-> **Важно по аутентификации:** Не все эндпоинты требуют API ключа. GET-эндпоинты являются публичными и доступны без ключа:
-> - `GET /health` — проверка работоспособности
-> - `GET /api/v1/metrics` — чтение метрик из базы для интерфейса (для Prometheus используется `/metrics`)
-> - `GET /api/v1/security/events` — чтение событий безопасности
-> - `GET /api/v1/incidents` — список инцидентов
+> **Аутентификация:** GET-эндпоинты публичны. `X-API-Key` нужен для
+> POST-операций: записи метрик, подтверждения/ложного срабатывания/комментариев,
+> массового подтверждения, симуляции и смены провайдера эмбеддингов.
+> `POST /api/v1/incidents/search` и `POST /api/v1/docs/ask` — публичные.
 
-Ключ X-API-Key требуется только для WRITE-операций:
-- `POST /api/v1/metrics` — добавление метрики
-- `POST /api/v1/incidents/{id}/acknowledge` — подтверждение инцидента
-
-### Шаг 4: Запуск через Docker
+### Шаг 4: Запуск
 
 ```bash
-docker compose -f deploy/docker-compose.yml up -d --build
-docker compose -f deploy/docker-compose.yml ps
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env ps
 ```
+
+На сервере за Traefik — `./deploy/deploy.sh` (см. [README](../README.md#запуск)).
+Для наполнения демо-данными: `./deploy/deploy.sh --seed`.
 
 ### Шаг 5: Проверка работы
 
-Откройте в браузере:
+1. `https://<домен>/health` — ожидается `{"status": "healthy", ...}`.
+2. `https://<домен>/api/v1/metrics?limit=3` — массив JSON (на пустой базе `[]`).
+3. `https://<домен>/docs` — Swagger UI, `GET /api/v1/incidents`.
+4. `https://<домен>/` — SPA: `/dashboard`, `/incidents`, `/metrics`, `/events`,
+   `/health`, `/about`.
+5. `https://<домен>/grafana/` — дашборды Prometheus и Loki.
 
-1. [Статус API](http://localhost/health) — ожидается `status: healthy`. Это ещё не проверка базы.
-2. [Последние измерения](http://localhost/api/v1/metrics?limit=3) — массив JSON, на пустой базе `[]`.
-3. [Swagger UI](http://localhost/docs) — выберите `GET /api/v1/incidents`, нажмите **Try it out**, задайте `status=OPEN`, `limit=50` и нажмите **Execute**.
-4. [Инциденты](http://localhost/incidents) — выберите тот же статус. Сравните идентификаторы с ответом API. Для подтверждения тестового инцидента нужен POST с JSON, например `{"acknowledged_by":"admin"}`. См. [пример запроса](../README.md#быстрый-старт).
-
-Для запуска API вне контейнера см. [настройку Python и адреса БД](infrastructure.md).
+Для локального запуска API вне контейнера см.
+[настройку Python и адреса БД](infrastructure.md).
 
 ---
 
@@ -93,16 +107,18 @@ docker compose -f deploy/docker-compose.yml ps
 
 ### Три сервиса
 
-1. **API Сервис (FastAPI)** — точка входа для всех взаимодействий с системой
-2. **Collector** — сбор метрик и безопасных логов
-3. **Analyzer** — ML-детекция аномалий и LLM-анализ инцидентов
+1. **API (FastAPI)** — точка входа для SPA и внешних клиентов; в lifespan
+   создаёт embedder и запускает фоновую индексацию ChromaDB.
+2. **Collector** — сбор метрик и security-событий, экспорт в Prometheus.
+3. **Analyzer** — детекция аномалий, агрегация событий, pattern matching,
+   LLM + RAG, Telegram.
 
 ### Поток данных
 
-1. [Collector](services/collector.md) сохраняет измерения `Metric` и распознанные строки журнала `SecurityEvent` в PostgreSQL.
-2. [Analyzer](services/analyzer.md) строит модель по истории метрик. При отклонении появляется `Anomaly`.
-3. Агент обрабатывает `SecurityEvent` или `Anomaly` и создаёт `Incident`. Для HIGH и CRITICAL при настроенном Telegram отправляется уведомление.
-4. [FastAPI](services/api.md) считывает эти данные по запросу интерфейса. Независимо от него Grafana отображает данные Prometheus и Loki.
+1. [Collector](services/collector.md) сохраняет `Metric` и `SecurityEvent` в PostgreSQL.
+2. [Analyzer](services/analyzer.md) обучает Isolation Forest, создаёт `Anomaly`; события группируются по `event_type`, для известных типов срабатывают правила, для остальных — LLM + RAG MITRE.
+3. Новый `Incident` публикуется в Redis Pub/Sub → SSE → SPA; HIGH/CRITICAL уходят в Telegram; инциденты пишутся JSON-строкой в лог (Promtail → Loki).
+4. [FastAPI](services/api.md) читает данные по запросу; Grafana независимо отображает Prometheus и Loki.
 
 ---
 
@@ -111,38 +127,28 @@ docker compose -f deploy/docker-compose.yml ps
 ### Стиль кодирования
 
 - Ruff: `select = ["E", "F", "W", "I", "N", "B", "A", "C4", "SIM", "UP"]`
-- Игнор: `E501` (длина строки), `B008` (Depends в аргументах)
-- Форматтер: `ruff format .`
+- Игнор: `E501`, `B008`; форматтер `ruff format .`
 
 ### Тестирование
 
-- Модули: `tests/api/`, `tests/collector/`, `tests/analyzer/`. Подмена БД зависит от конкретного теста.
-- [Пример проверки входных параметров через TestClient](services/api.md).
+- `tests/api/`, `tests/collector/`, `tests/analyzer/`.
+- Внешние сервисы мокируются; см. [development.md](development.md).
 
 ### Типизация
 
-- Используется Pydantic v2 для схем запросов и ответов
-- FastAPI автоматически генерирует документацию на основе аннотаций
+- Pydantic v2 для схем запросов/ответов и настроек.
+- FastAPI генерирует OpenAPI-документацию из аннотаций.
 
 ---
 
 ## Основные команды
 
 ```bash
-# Установка зависимостей
 python -m pip install -e ".[dev]"
-
-# Запуск тестов
 python -m pytest -v --tb=short
-
-# Линтинг и форматирование
 ruff check .
 ruff format --check .
-
-# Docker Compose
 docker compose -f deploy/docker-compose.yml up -d --build
-
-# Локальный запуск API
 uvicorn infra_sentinel.api.main:app --reload --port 8000
 ```
 
@@ -152,16 +158,21 @@ uvicorn infra_sentinel.api.main:app --reload --port 8000
 
 ### Добавить новый эндпоинт
 
-1. Создать схему в `infra_sentinel/api/schemas.py`
-2. Добавить маршрут в соответствующий роутер (`infra_sentinel/api/routers/`)
-3. Добавить зависимость аутентификации при необходимости (используйте `verify_admin_key`)
-4. Добавить тест в `tests/api/`
+1. Схема в `infra_sentinel/api/schemas.py`.
+2. Маршрут в `infra_sentinel/api/routers/`.
+3. При необходимости `dependencies=[Depends(verify_admin_key)]`.
+4. Тест в `tests/api/`.
 
 ### Настроить сбор метрик
 
-1. Добавить метрику в `infra_sentinel/collector/metrics.py`
-2. Для экспорта в Prometheus объявить показатель в `infra_sentinel/collector/metrics_export.py` и обновлять его значение в `metrics.py`.
-3. Проверить [оба канала получения метрик](services/collector.md) после пересборки контейнера.
+1. Метрика в `infra_sentinel/collector/metrics.py`.
+2. Экспорт в `infra_sentinel/collector/metrics_export.py`.
+3. Проверить оба канала ([collector.md](services/collector.md)).
+
+### Добавить знание для RAG-чата
+
+1. Создать `.md` в `docs/` (2–5 КБ, разделы `##`, на русском).
+2. Перезапустить API — `index_docs` подхватит новый файл.
 
 ---
 
@@ -170,4 +181,5 @@ uvicorn infra_sentinel.api.main:app --reload --port 8000
 - [Структура проекта](architecture/overview.md)
 - [Модели данных](data-model.md)
 - [API-справочник](api/api-reference.md)
+- [База знаний по стеку](knowledge/README.md)
 - [ADR (архитектурные решения)](adr/README.md)

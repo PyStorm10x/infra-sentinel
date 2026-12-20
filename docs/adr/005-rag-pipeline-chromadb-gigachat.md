@@ -130,3 +130,16 @@ Return your analysis as a STRICT JSON object:
 - `infra_sentinel/analyzer/llm_agent.py` — реализация RAG-пайплайна
 - `deploy/init-db.sql` — SQL-заполнение mitre_techniques
 - `deploy/docker-compose.yml` — сервис chromadb
+
+### Актуализация (2026-12-20)
+
+- Эмбеддинги больше не жёстко привязаны к GigaChat: появилась абстракция
+  `BaseEmbedder` с `GigaChatEmbedder`, `LocalEmbedder` и `FallbackEmbedder`
+  ([ADR 014](014-embedder-abstraction-local-fallback.md)). По умолчанию
+  используется `EMBEDDING_PROVIDER=local`.
+- В метаданных коллекций ChromaDB хранится идентификатор фактического
+  провайдера эмбеддингов; при смене модели коллекции переиндексируются
+  ([ADR 015](015-embedder-metadata-auto-reindex.md),
+  [ADR 016](016-batched-incremental-reindex.md)).
+- `top_k` в поиске MITRE снижен до 2; для известных типов событий LLM
+  заменяется детерминированными правилами ([ADR 018](018-deterministic-pattern-matching.md)).

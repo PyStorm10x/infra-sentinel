@@ -40,21 +40,20 @@
 
 ### Принятое решение
 
-Использовать комбинацию настройки nginx и Grafana:
+Использовать комбинацию настройки reverse proxy и Grafana:
 
-**Nginx configuration (deploy/nginx.conf):**
-```nginx
-location /grafana {
-    proxy_pass http://grafana:3000;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-}
+**Traefik (deploy/docker-compose.yml, актуальная реализация):**
+```yaml
+labels:
+  - traefik.enable=true
+  - traefik.http.routers.sentinel-grafana.rule=Host(`${SENTINEL_DOMAIN}`) && PathPrefix(`/grafana`)
+  - traefik.http.routers.sentinel-grafana.entrypoints=${TRAEFIK_ENTRYPOINT}
+  - traefik.http.routers.sentinel-grafana.tls.certresolver=${TRAEFIK_CERTRESOLVER}
+  - traefik.http.services.sentinel-grafana.loadbalancer.server.port=3000
 ```
-*Обратите внимание: proxy_pass без слэша в конце означает, что путь /grafana
-передается как есть (папка заменяется полностью, остаточный путь дописывается).
-В данном случае nginx передаст запрос /grafana/dashboards → Grafana на /dashboards,
-но благодаря настройкам Grafana она правильно интерпретирует префикс.*
+*Middleware `stripPrefix` для `/grafana` не используется: путь передаётся как
+есть, а Grafana сама интерпретирует префикс благодаря
+`GF_SERVER_SERVE_FROM_SUB_PATH=true`.*
 
 **Docker-compose (deploy/docker-compose.yml):**
 ```yaml
@@ -71,7 +70,7 @@ Grafana получает корневой URL и知道, что все внутр
 ### Почему убраны пробросы внутренних портов
 
 - Порт 3000 (Grafana) не экспортируется наружу в docker-compose (порт absent)
-  — доступен только через nginx внутри сети sentinel-net
+  — доступен только через Traefik внутри сети sentinel-net
 - Порт 80 — единственный публичный порт, через него всё проходит
 - Это упрощает сетевую безопасность: нет "дыр" в конфигурации,
   все запросы проходят через единый точку входа
@@ -92,7 +91,17 @@ Grafana получает корневой URL и知道, что все внутр
 
 ### Связанные файлы
 
-- `deploy/nginx.conf` — location /grafana с proxy_pass на grafana:3000
-- `deploy/docker-compose.yml` — GF_SERVER_ROOT_URL и GF_SERVER_SERVE_FROM_SUB_PATH
+- `deploy/docker-compose.yml` — Traefik-лейблы для Grafana, `GF_SERVER_ROOT_URL`
+  и `GF_SERVER_SERVE_FROM_SUB_PATH`
 - `deploy/grafana/provisioning/` — конфигурация Grafana, зависящая от sub-path
 - `infra_sentinel/api/routers/incidents.py` — эндпоинты, доступные через API
+- `frontend/nginx.conf` — внутренний nginx фронтенда (статика и прокси `/api/`)
+
+### Актуализация (2026-12-20)
+
+Общего nginx в контуре больше нет: роль единой точки входа выполняет
+Traefik (`deploy/docker-compose.yml`, лейблы `traefik.http.routers.*`).
+Grafana подключена к сети Traefik и работает под `/grafana/` без
+`stripPrefix`; API получает трафик через роутер `sentinel-api` с middleware
+`stripPrefix=/api`; фронтенд — через роутер `sentinel-web`. Внутренний nginx
+остался только в образе фронтенда (`frontend/nginx.conf`).

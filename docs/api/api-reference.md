@@ -1,108 +1,155 @@
-# Документация интерфейсов и API Infra-Sentinel
+# API Infra-Sentinel
 
 ## Базовая информация
 
-- **Адрес сервера:** `http://localhost` через Nginx или `http://localhost:8000` при локальном запуске. Ниже указаны полные пути от корня сервера. [Как FastAPI обрабатывает запрос](../services/api.md).
-- **Аутентификация:** Заголовок `X-API-Key` со значением из `.env` `ADMIN_API_KEY`
-  - ТРЕБОВАЕТСЯ только для WRITE-эндпоинтов (POST/PUT) и подтверждения инцидентов
-  - GET-эндпоинты являются публичными, доступны без ключа для дашбордов
-- **Тип ответа:** JSON везде
-- **Кодировка:** UTF-8
+- **Базовый URL:** `https://<SENTINEL_DOMAIN>/api/v1` (через Traefik,
+  префикс `/api` снимается middleware `stripPrefix`) или
+  `http://localhost:8000/api/v1` при локальном запуске.
+- **Служебные пути вне `/api/v1`:** `/health`, `/metrics`, `/docs`, `/redoc`,
+  `/openapi.json`.
+- **Аутентификация:** заголовок `X-API-Key` = `ADMIN_API_KEY` — только для
+  мутирующих эндпоинтов (см. [ADR 012](../adr/012-access-model.md)).
+- **Формат:** JSON (кроме CSV, SSE и Prometheus-текста), UTF-8.
+- **Swagger:** `/docs`; OpenAPI: `/openapi.json`.
 
-## Эндпоинты API
+## Сводная таблица эндпоинтов
+
+| Метод | Путь | Ключ | Назначение |
+|---|---|---|---|
+| GET | `/health` | нет | Healthcheck процесса |
+| GET | `/metrics` | нет | Prometheus-метрики API |
+| GET | `/api/v1/status` | нет | Статус зависимостей и свежесть данных |
+| GET | `/api/v1/metrics` | нет | Список метрик с фильтрами |
+| POST | `/api/v1/metrics` | да | Ручная запись метрики |
+| GET | `/api/v1/metrics/aggregate` | нет | Агрегация `time_bucket` (AVG/MAX/MIN) |
+| GET | `/api/v1/metrics/latest/{metric_name}` | нет | Последнее значение метрики |
+| GET | `/api/v1/security/events` | нет | Список событий безопасности |
+| GET | `/api/v1/security/events/stats/summary` | нет | Сводка по типу и severity |
+| GET | `/api/v1/anomalies` | нет | Список аномалий |
+| GET | `/api/v1/incidents` | нет | Список инцидентов с фильтрами |
+| GET | `/api/v1/incidents/export.csv` | нет | Экспорт CSV (те же фильтры) |
+| GET | `/api/v1/incidents/stream` | нет | SSE-поток новых инцидентов |
+| GET | `/api/v1/incidents/{id}` | нет | Инцидент + связанные события |
+| POST | `/api/v1/incidents/{id}/acknowledge` | да | Подтвердить инцидент |
+| POST | `/api/v1/incidents/{id}/false-positive` | да | Ложное срабатывание |
+| POST | `/api/v1/incidents/bulk-acknowledge` | да | Массовое подтверждение |
+| GET | `/api/v1/incidents/{id}/comments` | нет | Комментарии инцидента |
+| POST | `/api/v1/incidents/{id}/comments` | да | Добавить комментарий |
+| POST | `/api/v1/incidents/simulate` | да | Симуляция инцидента |
+| POST | `/api/v1/incidents/search` | нет | Семантический поиск по инцидентам |
+| GET | `/api/v1/settings/embedding-provider` | нет | Текущий провайдер эмбеддингов |
+| POST | `/api/v1/settings/embedding-provider` | да | Сменить провайдера (+ фоновая переиндексация) |
+| POST | `/api/v1/docs/ask` | нет | RAG-чат по документации |
+
+---
+
+## Детали эндпоинтов
 
 ### GET /health
 
-- **Описание:** Health check endpoint — доступен без ключа.
-- **Ответ:** `{"status": "healthy", "version": "0.1.0", "environment": "development"}`
-- **Код ответа:** 200
-- **Аутентификация:** Не требуется
+`200 {"status": "healthy", "version": "0.1.0", "environment": "development"}`.
+Не проверяет БД.
 
-### GET /api/v1/metrics
+### GET /api/v1/status
 
-- **Описание:** Получение списка метрик с optional фильтрацией. Доступно без ключа.
-- **Параметры:**
-  - `metric_name` (optional): Фильтр по имени метрики
-  - `host` (optional): Фильтр по хосту
-  - `limit` (default: 100): Максимум записей
-- **Ответ:** `200`, список объектов MetricResponse или `[]`. Для Prometheus предназначен отдельный путь `/metrics`.
-- **Аутентификация:** Не требуется
+Статус: `db`, `redis`, `chroma`, `llm`, `telegram`
+(`ok` / `degraded` / `fail` / `disabled`), `collector_last_seen`,
+`analyzer_last_seen`.
 
-### GET /api/v1/metrics/latest/{metric_name}
+### Метрики
 
-- **Описание:** Получение последнего значения конкретной метрики. Доступно без ключа.
-- **Параметры:**
-  - `metric_name` (required): Название метрики
-  - `host` (optional): Хост
-- **Ответ:** `200`, объект MetricResponse или `null`, если значений нет.
-- **Аутентификация:** Не требуется
+**GET `/api/v1/metrics`** — query: `metric_name`, `host`, `since`, `until`,
+`limit` (1..10000, по умолчанию 100). Ответ — `list[MetricResponse]`.
 
-### GET /api/v1/security/events
+**POST `/api/v1/metrics`** (admin) — тело `MetricCreate`:
+`metric_name`, `value`, `host` (по умолчанию `localhost`), `labels`.
+Ответ `201`, `MetricResponse`.
 
-- **Описание:** Получение списка security событий с фильтрацией. Доступно без ключа.
-- **Параметры:**
-  - `event_type` (optional): Тип события
-  - `source_ip` (optional): IP-адрес
-  - `severity` (optional): Уровень серьезности
-  - `limit` (default: 100): Максимум записей
-  - `offset` (default: 0): Смещение
-- **Ответ:** `200`, список SecurityEventResponse или `[]`, если нет совпадений.
-- **Аутентификация:** Не требуется
+**GET `/api/v1/metrics/aggregate`** — query: `metric_name` (обязательно),
+`hours` (по умолчанию 24), `source` (`collector`/`demo`/`all`), `hosts`.
+`time_bucket` выбирается по `hours`: 10s / 1m / 5m / 1h. Возвращает
+`bucket`, `host`, `avg`, `max`, `min`.
 
-### GET /api/v1/security/events/stats/summary
+**GET `/api/v1/metrics/latest/{metric_name}`** — query `host`; последний
+`MetricResponse` или `null`.
 
-- **Описание:** Сводка по событиям безопасности в разрезе типа и уровня критичности.
-  Единственный агрегатный запрос во всём API. Доступно без ключа.
-- **Ответ:** Список объектов {event_type, severity, count}
-- **Коды ошибок:**
-  - Никаких 401 при чтении
-- **Аутентификация:** Не требуется
+### События безопасности
 
-### GET /api/v1/incidents
+**GET `/api/v1/security/events`** — query: `event_type`, `source_ip`,
+`severity`, `limit`, `offset`. Ответ — `list[SecurityEventResponse]`.
 
-- **Описание:** Получение списка инцидентов с фильтрацией. Доступно без ключа.
-- **Параметры:**
-  - `severity` (optional): Фильтр по серьезности (LOW|MEDIUM|HIGH|CRITICAL)
-  - `status` (optional): Фильтр по статусу (OPEN, ACKNOWLEDGED)
-  - `limit` (default: 100): Максимум записей
-  - `offset` (default: 0): Смещение
-- **Ответ:** `200`, список IncidentResponse или `[]`, если нет совпадений.
-- **Аутентификация:** Не требуется
+**GET `/api/v1/security/events/stats/summary`** — `[{event_type, severity, count}]`.
 
-### GET /api/v1/incidents/{incident_id}
+### Аномалии
 
-- **Описание:** Получение конкретного инцидента по ID. Доступно без ключа.
-- **Параметры:**
-  - `incident_id` (required): ID инцидента
-- **Ответ:** IncidentResponse или 404
-- **Коды ошибок:**
-  - 404: Инцидент не найден
-- **Аутентификация:** Не требуется
+**GET `/api/v1/anomalies`** — query: `limit`, `offset`. Ответ —
+`list[AnomalyResponse]`.
 
-### POST /api/v1/incidents/{incident_id}/acknowledge
+### Инциденты
 
-- **Описание:** Подтверждение инцидента администратором. Требует административный ключ.
-- **Параметры:**
-  - Тело JSON обязательно. Поле `acknowledged_by` — подпись оператора, по умолчанию `"api"`. Пример: `{"acknowledged_by":"web-ui"}`.
-- **Ответ:** Подтвержденный объект инцидента
-- **Коды ошибок:**
-  - 401: Неправильный или отсутствующий API ключ
-  - 404: Инцидент не найден
-- **Аутентификация:** ТРЕБУЕТСЯ заголовок `X-API-Key` со значением из `.env` `ADMIN_API_KEY`
+**GET `/api/v1/incidents`** — query: `severity`, `status` (`OPEN` /
+`ACKNOWLEDGED` / `FALSE_POSITIVE`), `host`, `llm_fallback`, `q`, `limit`
+(1..1000, по умолчанию 100), `offset`. Фильтр `host` применяется в Python
+после выборки. Ответ — `list[IncidentResponse]`.
 
-### POST /api/v1/metrics
+**GET `/api/v1/incidents/{id}`** — `IncidentDetailResponse` с `related_events`
+(`list[SecurityEventResponse]` по `raw_event_ids`), `404` если не найден.
 
-- **Описание:** Добавление записи метрики. Требует административный ключ.
-  Позволяет вручную записать метрику (например, для тестирования или override).
-- **Параметры:**
-  - `metric_name` (required): Название метрики
-  - `value` (required): Значение метрики
-  - `host` (optional): Хост (по умолчанию: localhost)
-  - `labels` (optional): Дополнительные метки
-- **Ответ:** Объект MetricResponse, код 201 (Created)
-- **Коды ошибок:**
-  - 401: Неправильный или отсутствующий API ключ
-- **Аутентификация:** ТРЕБУЕТСЯ заголовок `X-API-Key` со значением из `.env` `ADMIN_API_KEY`
+**POST `/api/v1/incidents/{id}/acknowledge`** (admin) — тело
+`{"acknowledged_by": "web-ui"}`; статус `ACKNOWLEDGED`.
+
+**POST `/api/v1/incidents/{id}/false-positive`** (admin) — тело
+`{"acknowledged_by": "web-ui"}`; статус `FALSE_POSITIVE`.
+
+**POST `/api/v1/incidents/bulk-acknowledge`** (admin) — тело
+`{"ids": [1, 2, 3], "acknowledged_by": "web-ui"}`; возвращает обновлённые
+инциденты.
+
+**GET `/api/v1/incidents/{id}/comments`** — список комментариев.
+
+**POST `/api/v1/incidents/{id}/comments`** (admin) — тело
+`{"text": "...", "author": "..."}` (`author` также берётся из `X-User`,
+по умолчанию `"api"`).
+
+**POST `/api/v1/incidents/simulate`** (admin) — создаёт `SecurityEvent`
+(`ssh_failed_login`, HIGH) и всплеск CPU, публикует событие в Redis.
+
+**GET `/api/v1/incidents/export.csv`** — `text/csv` с теми же фильтрами,
+что у списка.
+
+**GET `/api/v1/incidents/stream`** — `text/event-stream`, события
+`event: incident`, `data: {json}`; keep-alive каждые 15 с.
+
+**POST `/api/v1/incidents/search`** — тело `{"q": "ssh brute force"}`.
+Ответ `SemanticSearchResponse`: `results` (top-5 инцидентов из ChromaDB) и
+опциональный `answer` от GigaChat. При сбое LLM возвращаются только `results`.
+
+### Настройки эмбеддингов
+
+**GET `/api/v1/settings/embedding-provider`** —
+`{"provider": "local"|"gigachat", "model": "...", "dimension": 1024}`.
+
+**POST `/api/v1/settings/embedding-provider`** (admin) — тело
+`{"provider": "local"|"gigachat", "model": "intfloat/multilingual-e5-large"}`.
+Ответ `{"ok": true, "provider": "...", "model": "...", "dimension": 1024}`.
+Переиндексация ChromaDB запускается в фоне.
+
+### RAG-чат по документации
+
+**POST `/api/v1/docs/ask`** — тело:
+
+```json
+{ "question": "Как устроена агрегация SSH-событий?", "engine": "gigachat" }
+```
+
+- `question`: 3..500 символов;
+- `engine`: `"gigachat"` (по умолчанию) или `"local"`.
+
+Ответ `AskResponse`: `answer`, `sources` (относительные пути файлов `docs/`),
+`engine`. Ошибки: `422` — невалидное тело; `503` — модель недоступна или
+пустой ответ.
+
+---
 
 ## Форматы ответов
 
@@ -110,33 +157,40 @@
 
 ```json
 {
-  "id": int,
-  "timestamp": "2024-01-01T00:00:00Z",
-  "title": "string",
-  "description": "string",
-  "incident_type": "string",
-  "severity": "LOW|MEDIUM|HIGH|CRITICAL",
-  "mitre_technique_id": "string",
-  "recommended_action": "string",
-  "explanation": "string",
-  "status": "OPEN|ACKNOWLEDGED",
-  "acknowledged_at": "datetime",
-  "acknowledged_by": "string",
-  "llm_fallback": bool,
-  "created_at": "datetime"
+  "id": 1,
+  "timestamp": "2026-12-20T10:00:00Z",
+  "created_at": "2026-12-20T10:00:01Z",
+  "title": "SSH brute-force",
+  "description": "...",
+  "incident_type": "brute_force",
+  "severity": "HIGH",
+  "mitre_technique_id": "T1110",
+  "recommended_action": "...",
+  "explanation": "...",
+  "status": "OPEN",
+  "raw_event_ids": [10, 11, 12],
+  "raw_event_id": 10,
+  "anomaly_id": null,
+  "host": "web-01",
+  "acknowledged_at": null,
+  "acknowledged_by": null,
+  "llm_fallback": false
 }
 ```
+
+`raw_event_id` — deprecated, синхронизируется с первым элементом `raw_event_ids`.
 
 ### MetricResponse
 
 ```json
 {
-  "id": int,
-  "timestamp": "2024-01-01T00:00:00Z",
-  "metric_name": "string",
-  "value": float,
-  "host": "string",
-  "labels": {}
+  "id": 1,
+  "timestamp": "2026-12-20T10:00:00Z",
+  "metric_name": "cpu.percent",
+  "value": 12.5,
+  "host": "web-01",
+  "labels": {"source": "collector"},
+  "collected_at": "2026-12-20T10:00:00Z"
 }
 ```
 
@@ -144,19 +198,38 @@
 
 ```json
 {
-  "id": int,
-  "timestamp": "2024-01-01T00:00:00Z",
-  "source_ip": "string",  // IPv4Address из asyncPG, Pydantic v2 сериализует в строку "203.0.113.42". None — для событий без IP.
-  "event_type": "string",
-  "user": "string",
-  "raw_log": "string",
-  "severity": "LOW|MEDIUM|HIGH|CRITICAL",
-  "host": "string"
+  "id": 10,
+  "timestamp": "2026-12-20T10:00:00Z",
+  "source_ip": "203.0.113.42",
+  "event_type": "ssh_failed_login",
+  "user": "root",
+  "raw_log": "...",
+  "severity": "WARNING",
+  "host": "web-01"
+}
+```
+
+`source_ip` может быть `null` для событий без IP.
+
+### AnomalyResponse
+
+```json
+{
+  "id": 1,
+  "timestamp": "2026-12-20T10:00:00Z",
+  "metric_id": 100,
+  "metric_name": "cpu.percent",
+  "value": 98.2,
+  "expected_value": 50.0,
+  "score": 0.71,
+  "host": "web-01",
+  "description": "..."
 }
 ```
 
 ## Коды ошибок
 
-- **401:** Unauthorized - отсутствует или неверный API ключ (только для WRITE-эндпоинтов)
-- **404:** Not Found - запрашиваемый ресурс не найден
-- **422:** Validation Error - неверные параметры запроса
+- **401** — отсутствует или неверный `X-API-Key` (только для защищённых эндпоинтов).
+- **404** — ресурс не найден.
+- **422** — ошибка валидации параметров/тела.
+- **503** — недоступна LLM/локальная модель или пустой ответ.
