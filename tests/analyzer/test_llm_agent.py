@@ -501,20 +501,55 @@ async def test_process_aggregated_event_uses_pattern(
     agent: LLMIncidentAgent,
 ) -> None:
     """Агрегированное SSH-событие не вызывает LLM."""
-    mock_agg_event = MagicMock()
-    mock_agg_event.event_type = "ssh_failed_login"
-    mock_agg_event.source_ip = "1.2.3.4"
-    mock_agg_event.cnt = 10
-    mock_agg_event.first_id = 123
-
     mock_session = AsyncMock()
     with (
         patch.object(agent, "_create_incident_from_pattern", new=AsyncMock()) as create,
         patch.object(agent, "_analyze_with_llm", new=AsyncMock()) as llm,
     ):
-        await agent.process_aggregated_event(mock_session, mock_agg_event)
+        await agent.process_aggregated_event(
+            mock_session,
+            event_type="ssh_failed_login",
+            event_ids=[1, 2, 3],
+            source_ips=["1.2.3.4", "5.6.7.8"],
+            count=10,
+            first_timestamp=datetime.now(UTC),
+        )
         create.assert_awaited_once()
         llm.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_aggregation_groups_by_event_type_not_ip(
+    agent: LLMIncidentAgent,
+) -> None:
+    """События с разных IP, но одного типа — один инцидент."""
+    mock_session = AsyncMock()
+    with patch.object(agent, "_create_incident_from_pattern", new=AsyncMock()) as create:
+        await agent.process_aggregated_event(
+            mock_session,
+            event_type="ssh_failed_login",
+            event_ids=[1, 2, 3],
+            source_ips=["1.1.1.1", "2.2.2.2", "3.3.3.3"],
+            count=3,
+            first_timestamp=datetime.now(UTC),
+        )
+        create.assert_awaited_once()
+        # Проверить, что передан массив из 3 IP и 3 ID событий
+        call_args = create.call_args
+        assert len(call_args[0][3]) == 3  # source_ips
+        assert len(call_args[0][2]) == 3  # event_ids
+
+
+def test_format_ips_limits_long_list() -> None:
+    """Список из многих IP сокращается до первых трёх с остатком."""
+    agent = LLMIncidentAgent(Settings(environment="development"))
+    assert agent._format_ips([]) == "неизвестных IP"
+    assert agent._format_ips(["1.1.1.1"]) == "1.1.1.1"
+    assert agent._format_ips(["1.1.1.1", "2.2.2.2"]) == "1.1.1.1, 2.2.2.2"
+    assert (
+        agent._format_ips(["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"])
+        == "1.1.1.1, 2.2.2.2, 3.3.3.3 и ещё 1"
+    )
 
 
 # ─── Агрегация событий (снижение расхода токенов) ───
@@ -525,11 +560,6 @@ async def test_process_aggregated_event_creates_single_incident(agent: LLMIncide
     """Агрегированное событие создаёт один инцидент вместо N."""
     # Проверяем старый путь через LLM (без детерминированных правил).
     agent.settings.llm_pattern_matching_enabled = False
-    mock_agg_event = MagicMock()
-    mock_agg_event.event_type = "ssh_failed_login"
-    mock_agg_event.source_ip = "192.168.1.100"
-    mock_agg_event.cnt = 50
-    mock_agg_event.first_id = 1
 
     mock_event = MagicMock(spec=["id", "event_type", "raw_log"])
     mock_event.id = 1
@@ -565,7 +595,14 @@ async def test_process_aggregated_event_creates_single_incident(agent: LLMIncide
         ) as mock_create,
         patch.object(agent, "_send_telegram_alert", new_callable=AsyncMock),
     ):
-        await agent.process_aggregated_event(mock_session, mock_agg_event)
+        await agent.process_aggregated_event(
+            mock_session,
+            event_type="ssh_failed_login",
+            event_ids=[1],
+            source_ips=["192.168.1.100"],
+            count=50,
+            first_timestamp=datetime.now(UTC),
+        )
 
     # LLM вызван один раз, несмотря на 50 событий
     mock_analyze.assert_awaited_once()
@@ -581,12 +618,6 @@ async def test_process_aggregated_event_below_min_count_uses_regular_path(
     agent: LLMIncidentAgent,
 ) -> None:
     """Группа меньше aggregation_min_count идёт старым путём через process_security_event."""
-    mock_agg_event = MagicMock()
-    mock_agg_event.event_type = "ssh_failed_login"
-    mock_agg_event.source_ip = "192.168.1.100"
-    mock_agg_event.cnt = 1  # < aggregation_min_count (2)
-    mock_agg_event.first_id = 1
-
     mock_event = MagicMock(spec=["id", "event_type", "raw_log"])
     mock_event.id = 1
     mock_event.event_type = "ssh_failed_login"
@@ -599,7 +630,14 @@ async def test_process_aggregated_event_below_min_count_uses_regular_path(
         patch.object(agent, "process_security_event", new_callable=AsyncMock) as mock_process,
         patch.object(agent, "_analyze_with_llm", new_callable=AsyncMock) as mock_analyze,
     ):
-        await agent.process_aggregated_event(mock_session, mock_agg_event)
+        await agent.process_aggregated_event(
+            mock_session,
+            event_type="ssh_failed_login",
+            event_ids=[1],
+            source_ips=["192.168.1.100"],
+            count=1,  # < aggregation_min_count (2)
+            first_timestamp=datetime.now(UTC),
+        )
 
     mock_process.assert_awaited_once_with(mock_event)
     mock_analyze.assert_not_awaited()
@@ -612,11 +650,6 @@ async def test_process_aggregated_event_skips_existing_incident(
     """Если инцидент для IP уже есть — LLM не вызывается."""
     # Проверяем старый путь: правило выключено, работает проверка дубликатов.
     agent.settings.llm_pattern_matching_enabled = False
-    mock_agg_event = MagicMock()
-    mock_agg_event.event_type = "ssh_failed_login"
-    mock_agg_event.source_ip = "192.168.1.100"
-    mock_agg_event.cnt = 30
-    mock_agg_event.first_id = 1
 
     mock_event = MagicMock(spec=["id", "event_type", "raw_log"])
     mock_event.id = 1
@@ -631,7 +664,14 @@ async def test_process_aggregated_event_skips_existing_incident(
         patch.object(agent, "_analyze_with_llm", new_callable=AsyncMock) as mock_analyze,
         patch.object(agent, "_create_incident", new_callable=AsyncMock) as mock_create,
     ):
-        await agent.process_aggregated_event(mock_session, mock_agg_event)
+        await agent.process_aggregated_event(
+            mock_session,
+            event_type="ssh_failed_login",
+            event_ids=[1],
+            source_ips=["192.168.1.100"],
+            count=30,
+            first_timestamp=datetime.now(UTC),
+        )
 
     mock_analyze.assert_not_awaited()
     mock_create.assert_not_awaited()
@@ -668,24 +708,28 @@ async def test_compute_adaptive_window(agent: LLMIncidentAgent) -> None:
 
 @pytest.mark.asyncio
 async def test_get_aggregated_events_returns_rows(agent: LLMIncidentAgent) -> None:
-    """_get_aggregated_events выполняет SQL-группировку и возвращает строки."""
+    """_get_aggregated_events группирует по event_type и возвращает словари."""
     mock_row = MagicMock()
     mock_row.event_type = "ssh_failed_login"
-    mock_row.source_ip = "192.168.1.100"
-    mock_row.cnt = 50
-    mock_row.first_id = 1
+    mock_row.source_ips = ["192.168.1.100", "10.0.0.1"]
+    mock_row.event_ids = [1, 2, 3]
+    mock_row.count = 50
+    mock_row.first_timestamp = datetime.now(UTC)
 
     mock_result = MagicMock()
     mock_result.fetchall.return_value = [mock_row]
     mock_session = AsyncMock()
     mock_session.execute = AsyncMock(return_value=mock_result)
 
-    rows = await agent._get_aggregated_events(mock_session, window_minutes=10)
+    groups = await agent._get_aggregated_events(mock_session, window_minutes=10)
 
     mock_session.execute.assert_awaited_once()
-    assert len(rows) == 1
-    assert rows[0].cnt == 50
-    assert rows[0].source_ip == "192.168.1.100"
+    assert len(groups) == 1
+    assert groups[0]["event_type"] == "ssh_failed_login"
+    assert groups[0]["count"] == 50
+    assert groups[0]["source_ips"] == ["192.168.1.100", "10.0.0.1"]
+    assert groups[0]["event_ids"] == [1, 2, 3]
+    assert groups[0]["first_timestamp"] is not None
 
 
 # ─── Incident audit stream (Loki-backed dashboard table) ───

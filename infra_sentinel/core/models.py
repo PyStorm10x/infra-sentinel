@@ -23,7 +23,7 @@ from sqlalchemy import (
     String,
     Text,
 )
-from sqlalchemy.dialects.postgresql import INET, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, relationship
 
 
@@ -137,6 +137,8 @@ class Incident(Base):
     recommended_action = Column(Text, nullable=True)
     explanation = Column(Text, nullable=True)
     status = Column(String(16), default="OPEN", nullable=False, index=True)
+    raw_event_ids = Column(ARRAY(Integer), default=list)
+    # deprecated: первый элемент raw_event_ids, оставлен для обратной совместимости API
     raw_event_id = Column(Integer, ForeignKey("security_events.id"), nullable=True)
     anomaly_id = Column(Integer, ForeignKey("anomalies.id"), nullable=True)
     acknowledged_at = Column(DateTime(timezone=True), nullable=True)
@@ -154,6 +156,13 @@ class Incident(Base):
         cascade="all, delete-orphan",
         lazy="selectin",
     )
+
+    @property
+    def first_event_id(self) -> int | None:
+        """Первый ID события (для обратной совместимости)."""
+        if self.raw_event_ids:
+            return self.raw_event_ids[0]
+        return self.raw_event_id
 
     @property
     def host(self) -> str | None:

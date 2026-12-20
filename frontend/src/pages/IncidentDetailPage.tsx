@@ -22,10 +22,9 @@ const GLASS_TOOLTIP_STYLE = {
 }
 import { S } from '../i18n/strings'
 import { formatDate, formatTime, formatRelative } from '../lib/format'
-import { api } from '../services/api'
+import { api, fetchIncidentDetail } from '../services/api'
 import type {
   Anomaly,
-  Incident,
   IncidentComment,
   Metric,
   SecurityEvent,
@@ -66,9 +65,9 @@ export function IncidentDetailPage() {
   const [keyGate, setKeyGate] = useState(false)
   const [commentText, setCommentText] = useState('')
 
-  const incidentQ = useQuery({
-    queryKey: ['incident', incidentId],
-    queryFn: async () => (await api.get<Incident>(`/incidents/${incidentId}`)).data,
+  const detailQ = useQuery({
+    queryKey: ['incident-detail', incidentId],
+    queryFn: async () => (await fetchIncidentDetail(Number(incidentId))).data,
     enabled: Number.isFinite(incidentId),
   })
 
@@ -84,13 +83,23 @@ export function IncidentDetailPage() {
     queryFn: async () => (await api.get<Anomaly[]>('/anomalies', { params: { limit: 1000 } })).data,
   })
 
-  const eventsQ = useQuery({
-    queryKey: ['security-events-all'],
-    queryFn: async () =>
-      (await api.get<SecurityEvent[]>('/security/events', { params: { limit: 1000 } })).data,
-  })
+  const incident = detailQ.data
+  const relatedEvents = useMemo(
+    () => incident?.related_events ?? [],
+    [incident?.related_events],
+  )
+  const eventsByIp = useMemo(() => {
+    const groups = new Map<string, SecurityEvent[]>()
+    for (const ev of relatedEvents) {
+      const ip = ev.source_ip || 'unknown'
+      if (!groups.has(ip)) groups.set(ip, [])
+      groups.get(ip)!.push(ev)
+    }
+    return [...groups.entries()]
+      .map(([ip, events]) => ({ ip, count: events.length, events }))
+      .sort((a, b) => b.count - a.count)
+  }, [relatedEvents])
 
-  const incident = incidentQ.data
   const anomaly = useMemo(
     () => (anomaliesQ.data ?? []).find((a) => a.id === incident?.anomaly_id),
     [anomaliesQ.data, incident?.anomaly_id],
@@ -124,7 +133,7 @@ export function IncidentDetailPage() {
   }
 
   const invalidateAll = () => {
-    void queryClient.invalidateQueries({ queryKey: ['incident', incidentId] })
+    void queryClient.invalidateQueries({ queryKey: ['incident-detail', incidentId] })
     void queryClient.invalidateQueries({ queryKey: ['incident-comments', incidentId] })
     void queryClient.invalidateQueries({ queryKey: ['incidents'] })
   }
@@ -160,7 +169,7 @@ export function IncidentDetailPage() {
     onError: handleAuthError,
   })
 
-  if (incidentQ.isLoading) {
+  if (detailQ.isLoading) {
     return (
       <div className={styles.stack}>
         <CardSkeleton height={80} />
@@ -172,36 +181,18 @@ export function IncidentDetailPage() {
     )
   }
 
-  if (incidentQ.isError || !incident) {
-    return <ErrorState onRetry={() => void incidentQ.refetch()} />
+  if (detailQ.isError || !incident) {
+    return <ErrorState onRetry={() => void detailQ.refetch()} />
   }
 
   const sortedMetrics = [...(relatedMetricsQ.data ?? [])].sort(
     (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
   )
 
-  const relatedEvents: SecurityEvent[] = (() => {
-    const all = eventsQ.data ?? []
-    if (incident.raw_event_id) {
-      const found = all.find((e) => e.id === incident.raw_event_id)
-      return found ? [found] : []
-    }
-    const center = new Date(incident.timestamp).getTime()
-    return all
-      .filter((e) => {
-        const hostMatch = !incident.host || e.host === incident.host
-        const inWindow = Math.abs(new Date(e.timestamp).getTime() - center) <= 5 * 60 * 1000
-        return hostMatch && inWindow
-      })
-      .slice(0, 20)
-  })()
-
   const eventColumns: Column<SecurityEvent>[] = [
     { key: 'time', header: S.colTime, render: (e) => formatDate(e.timestamp), sortValue: (e) => e.timestamp },
     { key: 'type', header: S.colEventType, render: (e) => e.event_type },
     { key: 'severity', header: S.colSeverity, render: (e) => <SeverityBadge severity={e.severity} /> },
-    { key: 'ip', header: S.colSourceIp, render: (e) => e.source_ip ?? '—' },
-    { key: 'host', header: S.colHost, render: (e) => e.host },
     { key: 'user', header: S.colUser, render: (e) => e.user ?? '—' },
   ]
 
@@ -338,17 +329,27 @@ export function IncidentDetailPage() {
           )}
         </Card>
 
-        <Card title={S.relatedEvents}>
+        <Card title={`${S.relatedEvents} (${relatedEvents.length})`}>
           {relatedEvents.length === 0 ? (
             <EmptyState title={S.noRelatedEvents} />
           ) : (
-            <DataTable
-              columns={eventColumns}
-              data={relatedEvents}
-              rowKey={(e) => e.id}
-              pageSize={5}
-              emptyTitle={S.noEvents}
-            />
+            <div className={styles.eventsByIp}>
+              {eventsByIp.map(({ ip, count, events }) => (
+                <div key={ip} className={styles.ipGroup}>
+                  <div className={styles.ipGroupHeader}>
+                    <span className={styles.mono}>{ip}</span>
+                    <span className={styles.badge}>{count} событий</span>
+                  </div>
+                  <DataTable
+                    columns={eventColumns}
+                    data={events}
+                    rowKey={(e) => e.id}
+                    pageSize={5}
+                    emptyTitle={S.noEvents}
+                  />
+                </div>
+              ))}
+            </div>
           )}
         </Card>
       </div>

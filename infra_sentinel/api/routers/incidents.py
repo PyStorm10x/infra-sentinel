@@ -20,7 +20,9 @@ from infra_sentinel.api.schemas import (
     IncidentAcknowledge,
     IncidentCommentCreate,
     IncidentCommentResponse,
+    IncidentDetailResponse,
     IncidentResponse,
+    SecurityEventResponse,
     SemanticSearchRequest,
     SemanticSearchResponse,
 )
@@ -371,17 +373,43 @@ async def simulate_incident(
     return {"status": "ok", **payload}
 
 
-@router.get("/{incident_id}", response_model=IncidentResponse, summary="Получить инцидент")
+@router.get(
+    "/{incident_id}",
+    response_model=IncidentDetailResponse,
+    summary="Получить инцидент",
+)
 async def get_incident(
     incident_id: int,
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Получить один инцидент по его номеру. Доступно без ключа."""
+    """Получить один инцидент по его номеру вместе со связанными событиями.
+
+    Доступно без ключа. Старые инциденты без raw_event_ids читаются через
+    deprecated-поле raw_event_id.
+    """
     result = await session.execute(select(Incident).where(Incident.id == incident_id))
     incident = result.scalar_one_or_none()
     if not incident:
         raise HTTPException(status_code=404, detail="Инцидент не найден")
-    return incident
+
+    event_ids = list(incident.raw_event_ids or [])
+    if not event_ids and incident.raw_event_id is not None:
+        event_ids = [incident.raw_event_id]
+
+    related_events: list[SecurityEvent] = []
+    if event_ids:
+        events_result = await session.execute(
+            select(SecurityEvent)
+            .where(SecurityEvent.id.in_(event_ids))
+            .order_by(SecurityEvent.timestamp)
+        )
+        related_events = list(events_result.scalars().all())
+
+    base = IncidentResponse.model_validate(incident)
+    return IncidentDetailResponse(
+        **base.model_dump(),
+        related_events=[SecurityEventResponse.model_validate(e) for e in related_events],
+    )
 
 
 @router.post(

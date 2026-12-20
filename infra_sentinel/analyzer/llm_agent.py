@@ -33,7 +33,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra_sentinel.analyzer.embedder import create_embedder
@@ -502,6 +502,7 @@ class LLMIncidentAgent:
         source_anomaly=None,
         llm_fallback: bool | None = None,
         description: str | None = None,
+        raw_event_ids: list[int] | None = None,
     ) -> Incident:
         """Сохранить результат разбора как запись инцидента.
 
@@ -512,6 +513,12 @@ class LLMIncidentAgent:
         title = analysis.get("title") or (
             f"[{analysis.get('severity', 'MEDIUM')}] {analysis.get('incident_type', 'unknown')}"
         )
+        if raw_event_ids is not None:
+            event_ids = list(raw_event_ids)
+        elif source_event is not None:
+            event_ids = [source_event.id]
+        else:
+            event_ids = []
         incident = Incident(
             title=title,
             # description можно передать явно (агрегированные события):
@@ -523,7 +530,8 @@ class LLMIncidentAgent:
             recommended_action=analysis.get("recommended_action"),
             explanation=analysis.get("explanation"),
             status="OPEN",
-            raw_event_id=source_event.id if source_event else None,
+            raw_event_ids=event_ids,
+            raw_event_id=event_ids[0] if event_ids else None,
             anomaly_id=source_anomaly.id if source_anomaly else None,
             # Признак запасного разбора по умолчанию выставляется по значению
             # incident_type: "unclassified" встречается только в
@@ -620,36 +628,60 @@ class LLMIncidentAgent:
         self,
         session: AsyncSession,
         pattern: dict,
-        first_event_id: int,
-        source_ip: str | None,
+        event_ids: list[int],
+        source_ips: list[str],
         count: int,
+        first_timestamp: datetime,
     ) -> None:
-        """Создать инцидент из детерминированного правила без LLM."""
+        """Создать инцидент с массивом событий из детерминированного правила."""
         now = datetime.now(UTC)
+        ip_label = self._format_ips(source_ips)
+
+        description = pattern["description"]
+        if "{count}" in description or "{ip}" in description:
+            description = description.format(count=count, ip=ip_label)
+
+        mitre_technique_id = pattern.get("mitre_technique_id") or pattern.get("technique")
+        recommended_action = pattern.get("recommended_action") or pattern.get("action")
+
         incident = Incident(
-            timestamp=now,
+            timestamp=first_timestamp or now,
             title=pattern["title"],
-            description=pattern["description"],
+            description=description,
             incident_type=pattern["incident_type"],
             severity=pattern["severity"],
-            mitre_technique_id=pattern["mitre_technique_id"],
-            recommended_action=pattern["recommended_action"],
+            mitre_technique_id=mitre_technique_id,
+            recommended_action=recommended_action,
             explanation=pattern["explanation"],
             status="OPEN",
-            raw_event_id=first_event_id,
+            raw_event_ids=event_ids,
+            raw_event_id=event_ids[0] if event_ids else None,  # deprecated alias
             llm_fallback=False,
             created_at=now,
         )
         session.add(incident)
         await session.commit()
         await session.refresh(incident)
+
         logger.info(
-            "Created pattern incident #%d: %s (count=%d, ip=%s)",
+            "Created pattern incident #%d: %s (count=%d, ips=%s, events=%d)",
             incident.id,
             pattern["incident_type"],
             count,
-            source_ip,
+            ip_label,
+            len(event_ids),
         )
+        exp.INCIDENTS_PATTERN_MATCHED.labels(event_type=pattern["incident_type"]).inc()
+
+    def _format_ips(self, ips: list[str]) -> str:
+        """Форматировать список IP для описания."""
+        if not ips:
+            return "неизвестных IP"
+        if len(ips) == 1:
+            return ips[0]
+        if len(ips) <= 3:
+            return ", ".join(ips)
+        return f"{', '.join(ips[:3])} и ещё {len(ips) - 3}"
 
     @staticmethod
     def _emit_incident_log(incident: Incident) -> None:
@@ -745,13 +777,13 @@ class LLMIncidentAgent:
                     event.event_type,
                     source_ip,
                 )
-                exp.INCIDENTS_PATTERN_MATCHED.labels(event_type=event.event_type).inc()
                 await self._create_incident_from_pattern(
                     session,
                     pattern_result,
-                    event.id,
-                    source_ip,
+                    [event.id],
+                    [source_ip] if source_ip else [],
                     1,
+                    getattr(event, "timestamp", None) or datetime.now(UTC),
                 )
                 return
 
@@ -806,7 +838,10 @@ class LLMIncidentAgent:
             SELECT COUNT(*) FROM security_events
             WHERE timestamp > :cutoff AND severity = 'WARNING'
               AND id NOT IN (
-                  SELECT DISTINCT raw_event_id FROM incidents
+                  SELECT UNNEST(raw_event_ids) FROM incidents
+                  WHERE raw_event_ids IS NOT NULL AND raw_event_ids != '{}'
+                  UNION
+                  SELECT raw_event_id FROM incidents
                   WHERE raw_event_id IS NOT NULL
               )
         """).bindparams(cutoff=cutoff)
@@ -824,10 +859,11 @@ class LLMIncidentAgent:
 
     async def _get_aggregated_events(
         self, session: AsyncSession, window_minutes: int | None = None
-    ) -> list:
-        """Адаптивная агрегация: окно зависит от частоты событий.
+    ) -> list[dict]:
+        """Группировать по event_type, собирать массивы IP и event_ids.
 
-        Если window_minutes не передан — вычисляем динамически.
+        Адаптивная агрегация: окно зависит от частоты событий. Если
+        window_minutes не передан — вычисляем динамически.
         """
         if window_minutes is None:
             window_minutes = await self._compute_adaptive_window(session)
@@ -846,28 +882,26 @@ class LLMIncidentAgent:
 
         stmt = text("""
             SELECT se.event_type,
-                   se.source_ip::text AS source_ip,
-                   COUNT(*) AS cnt,
-                   MIN(se.id) AS first_id,
-                   MAX(se.timestamp) AS last_ts
+                   ARRAY_AGG(DISTINCT se.source_ip::text)
+                       FILTER (WHERE se.source_ip IS NOT NULL) AS source_ips,
+                   ARRAY_AGG(se.id ORDER BY se.id) AS event_ids,
+                   COUNT(*) AS count,
+                   MIN(se.timestamp) AS first_timestamp
             FROM security_events se
-            WHERE se.timestamp > :cutoff
+            WHERE se.timestamp >= :cutoff
               AND se.severity = 'WARNING'
               AND se.id NOT IN (
-                  SELECT DISTINCT raw_event_id
+                  SELECT UNNEST(raw_event_ids)
+                  FROM incidents
+                  WHERE raw_event_ids IS NOT NULL AND raw_event_ids != '{}'
+                  UNION
+                  SELECT raw_event_id
                   FROM incidents
                   WHERE raw_event_id IS NOT NULL
               )
-              AND NOT EXISTS (
-                  SELECT 1 FROM incidents i
-                  WHERE i.created_at > NOW() - INTERVAL '1 hour'
-                    AND i.description LIKE 'Обнаружено % попыток '
-                        || se.event_type || ' с IP '
-                        || se.source_ip::text || '%'
-              )
-            GROUP BY se.event_type, se.source_ip::text
+            GROUP BY se.event_type
             HAVING COUNT(*) >= :min_count
-            ORDER BY cnt DESC
+            ORDER BY count DESC
             LIMIT :max_group
         """).bindparams(
             cutoff=cutoff,
@@ -878,16 +912,27 @@ class LLMIncidentAgent:
         result = await session.execute(stmt)
         rows = result.fetchall()
 
+        groups = [
+            {
+                "event_type": row.event_type,
+                "source_ips": list(row.source_ips or []),
+                "event_ids": list(row.event_ids or []),
+                "count": row.count,
+                "first_timestamp": row.first_timestamp,
+            }
+            for row in rows
+        ]
+
         # Метрики эффективности
-        if rows:
-            total_events = sum(r.cnt for r in rows)
+        if groups:
+            total_events = sum(g["count"] for g in groups)
             exp.INCIDENTS_AGGREGATED_EVENTS.labels(
                 window=str(window_minutes), min_count=str(min_count)
             ).inc(total_events)
-            exp.INCIDENTS_AGGREGATED_GROUPS.inc(len(rows))
+            exp.INCIDENTS_AGGREGATED_GROUPS.inc(len(groups))
 
-        logger.info("Aggregation returned %d groups", len(rows))
-        return rows
+        logger.info("Aggregation returned %d groups", len(groups))
+        return groups
 
     async def _get_unprocessed_info_events(self, session: AsyncSession) -> list[SecurityEvent]:
         """Необработанные события, не попавшие в WARNING-агрегацию.
@@ -896,11 +941,15 @@ class LLMIncidentAgent:
         считается разобранным, если на него ссылается инцидент.
         """
         cutoff = datetime.now(UTC) - timedelta(hours=1)
-        processed_event_ids = (
-            select(Incident.raw_event_id)
-            .where(Incident.raw_event_id.is_not(None))
-            .scalar_subquery()
-        )
+        processed_ids = union(
+            select(func.unnest(Incident.raw_event_ids).label("event_id")).where(
+                Incident.raw_event_ids.is_not(None)
+            ),
+            select(Incident.raw_event_id.label("event_id")).where(
+                Incident.raw_event_id.is_not(None)
+            ),
+        ).subquery()
+        processed_event_ids = select(processed_ids.c.event_id)
         result = await session.execute(
             select(SecurityEvent)
             .where(
@@ -913,85 +962,123 @@ class LLMIncidentAgent:
         )
         return list(result.scalars().all())
 
-    async def process_aggregated_event(self, session: AsyncSession, agg_event) -> None:
-        """Обработать агрегированное событие.
+    async def _process_single_event(self, session: AsyncSession, event_id: int) -> None:
+        """Обработать одиночное событие из агрегированной группы."""
+        event = await session.get(SecurityEvent, event_id)
+        if event:
+            await self.process_security_event(event)
 
-        agg_event: строка из _get_aggregated_events
-        (event_type, source_ip, cnt, first_id, last_ts).
+    async def process_aggregated_event(
+        self,
+        session: AsyncSession,
+        event_type: str,
+        event_ids: list[int],
+        source_ips: list[str],
+        count: int,
+        first_timestamp: datetime,
+    ) -> None:
+        """Обработать агрегированную группу событий.
 
-        Все события (включая одиночные) проходят через единый путь:
-        создаётся один инцидент с описанием "Обнаружена N попыток ...".
+        Группа собирается по event_type: все IP и ID событий хранятся
+        в инциденте массивами, LLM вызывается один раз на группу (или
+        не вызывается, если сработало детерминированное правило).
         """
-        event_type = agg_event.event_type
-        source_ip = agg_event.source_ip
-        count = agg_event.cnt
-        first_id = agg_event.first_id
-
         logger.info(
             "Processing aggregated event: %s from %s, count=%d",
             event_type,
-            source_ip,
+            self._format_ips(source_ips),
             count,
         )
 
         if count < self.settings.aggregation_min_count:
-            # Одиночные события идут старым путём
-            event = await session.get(SecurityEvent, first_id)
-            if event:
-                await self.process_security_event(event)
+            # Одиночное событие — старый путь
+            if event_ids:
+                await self._process_single_event(session, event_ids[0])
             return
 
-        # Сначала пробуем детерминированное правило — экономим LLM-токены.
-        pattern_result = self._try_pattern_match(event_type, count, source_ip)
+        # Пробуем детерминированное правило
+        ip_label = self._format_ips(source_ips)
+        pattern_result = self._try_pattern_match(event_type, count, ip_label)
         if pattern_result is not None:
             logger.info(
                 "Pattern matched: %s from %s, count=%d (LLM skipped)",
                 event_type,
-                source_ip,
+                ip_label,
                 count,
             )
-            exp.INCIDENTS_PATTERN_MATCHED.labels(event_type=event_type).inc()
             await self._create_incident_from_pattern(
-                session, pattern_result, first_id, source_ip, count
+                session,
+                pattern_result,
+                event_ids,
+                source_ips,
+                count,
+                first_timestamp,
             )
+            return
+
+        # LLM-путь: один вызов на всю группу
+        await self._analyze_with_llm_and_create_incident(
+            session,
+            event_type,
+            event_ids,
+            source_ips,
+            count,
+            first_timestamp,
+        )
+
+    async def _analyze_with_llm_and_create_incident(
+        self,
+        session: AsyncSession,
+        event_type: str,
+        event_ids: list[int],
+        source_ips: list[str],
+        count: int,
+        first_timestamp: datetime,
+    ) -> None:
+        """Разобрать группу событий через LLM и создать один инцидент."""
+        if not event_ids:
             return
 
         # Получаем первое событие для контекста
-        event = await session.get(SecurityEvent, first_id)
+        event = await session.get(SecurityEvent, event_ids[0])
         if not event:
             return
 
-        # Проверяем, нет ли уже инцидента для этого IP за последний час.
-        # Ищем только агрегированные инциденты (с паттерном "Обнаружено ... попыток").
-        existing = await session.execute(
-            select(Incident)
-            .where(
-                Incident.description.ilike(f"Обнаружено % попыток {event_type} с IP {source_ip}%"),
-                Incident.created_at > datetime.now(UTC) - timedelta(hours=1),
+        first_ip = source_ips[0] if source_ips else None
+        # Проверяем, нет ли уже инцидента для этого типа/IP за последний час.
+        if first_ip:
+            existing = await session.execute(
+                select(Incident)
+                .where(
+                    Incident.description.ilike(
+                        f"Обнаружено % попыток {event_type} с IP {first_ip}%"
+                    ),
+                    Incident.created_at > datetime.now(UTC) - timedelta(hours=1),
+                )
+                .limit(1)
             )
-            .limit(1)
-        )
-        if existing.scalar_one_or_none():
-            logger.info(
-                "Skipping aggregated event: incident exists for %s/%s",
-                event_type,
-                source_ip,
-            )
-            return
+            if existing.scalar_one_or_none():
+                logger.info(
+                    "Skipping aggregated event: incident exists for %s/%s",
+                    event_type,
+                    first_ip,
+                )
+                return
 
+        ip_label = self._format_ips(source_ips)
         # Формируем описание с правильным склонением
         if count == 1:
-            description = f"Обнаружена 1 попытка {event_type} с IP {source_ip}"
+            description = f"Обнаружена 1 попытка {event_type} с IP {ip_label}"
         elif 2 <= count <= 4:
-            description = f"Обнаружено {count} попытки {event_type} с IP {source_ip}"
+            description = f"Обнаружено {count} попытки {event_type} с IP {ip_label}"
         else:
-            description = f"Обнаружено {count} попыток {event_type} с IP {source_ip}"
+            description = f"Обнаружено {count} попыток {event_type} с IP {ip_label}"
 
         # Если правила нет — обычный путь через LLM.
         logger.info("No pattern for %s, calling LLM", event_type)
         exp.INCIDENTS_LLM_CALLED.labels(event_type=event_type).inc()
 
-        # Вызываем LLM один раз (даже для одиночного события)
+        # Вызываем LLM один раз на всю группу
         rag_context = await self._search_mitre_rag(session, event_type, top_k=2)
         analysis = await self._analyze_with_llm(description, rag_context)
 
@@ -1000,13 +1087,14 @@ class LLMIncidentAgent:
             analysis,
             source_event=event,
             description=description,
+            raw_event_ids=event_ids,
         )
 
         logger.info(
             "Created aggregated incident #%d for %d events from %s (%s)",
             incident.id,
             count,
-            source_ip,
+            ip_label,
             event_type,
         )
 
@@ -1083,12 +1171,20 @@ class LLMIncidentAgent:
                     cutoff = datetime.now(UTC) - timedelta(hours=1)
 
                     # WARNING-события (SSH brute-force и т.п.) обрабатываются
-                    # агрегированно: одна группа (event_type, source_ip) за
-                    # окно 10 минут = один запрос к GigaChat вместо N.
-                    aggregated = await self._get_aggregated_events(session)
-                    logger.info("Aggregated events count: %d", len(aggregated))
-                    for agg_event in aggregated:
-                        await self.process_aggregated_event(session, agg_event)
+                    # агрегированно по event_type: все IP и ID событий
+                    # собираются в один инцидент — один запрос к GigaChat
+                    # (или ни одного при срабатывании правила) вместо N.
+                    groups = await self._get_aggregated_events(session)
+                    logger.info("Aggregated events count: %d", len(groups))
+                    for group in groups:
+                        await self.process_aggregated_event(
+                            session,
+                            event_type=group["event_type"],
+                            event_ids=group["event_ids"],
+                            source_ips=group["source_ips"],
+                            count=group["count"],
+                            first_timestamp=group["first_timestamp"],
+                        )
 
                     # Остальные события (INFO и прочие) — по одному, как раньше.
                     # Не более 10 событий за проход: разбор одного события

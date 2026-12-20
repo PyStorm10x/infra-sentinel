@@ -322,3 +322,67 @@ async def test_telegram_not_sent_for_low_severity(settings: Settings) -> None:
     mock_incident.severity = "LOW"
 
     assert mock_incident.severity not in ("HIGH", "CRITICAL")
+
+
+# ─── Детальный просмотр инцидента и массив событий ───
+
+
+def test_get_incident_returns_related_events_and_legacy_raw_event_id(
+    client: TestClient,
+) -> None:
+    """GET /incidents/{id} отдаёт related_events и читает старый raw_event_id."""
+    now = datetime.now(UTC)
+
+    class FakeEvent:
+        id = 5
+        timestamp = now
+        source_ip = "10.0.0.1"
+        event_type = "ssh_failed_login"
+        user = "root"
+        raw_log = "Failed password for root"
+        severity = "WARNING"
+        host = "web-01"
+
+    class FakeIncident:
+        id = 1
+        timestamp = now
+        title = "Неудачные попытки входа через SSH"
+        description = "Обнаружено 10 попыток"
+        incident_type = "ssh_failed_login"
+        severity = "LOW"
+        mitre_technique_id = "T1110"
+        recommended_action = "Проверьте fail2ban"
+        explanation = "Brute force"
+        status = "OPEN"
+        acknowledged_at = None
+        acknowledged_by = None
+        llm_fallback = False
+        raw_event_ids = None  # старый инцидент до миграции
+        raw_event_id = 5
+        anomaly_id = None
+        host = "web-01"
+
+    incident_result = MagicMock()
+    incident_result.scalar_one_or_none.return_value = FakeIncident()
+    events_result = MagicMock()
+    events_result.scalars.return_value.all.return_value = [FakeEvent()]
+
+    mock_session = AsyncMock()
+    mock_session.execute = AsyncMock(side_effect=[incident_result, events_result])
+
+    app = client.app
+
+    async def override_get_db():
+        yield mock_session
+
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        response = client.get("/api/v1/incidents/1")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["raw_event_ids"] == [5]
+        assert body["raw_event_id"] == 5
+        assert len(body["related_events"]) == 1
+        assert body["related_events"][0]["id"] == 5
+    finally:
+        app.dependency_overrides.clear()

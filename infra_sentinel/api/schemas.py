@@ -24,7 +24,7 @@ from datetime import datetime
 from ipaddress import IPv4Address
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # ─── Метрики ───
 
@@ -127,11 +127,34 @@ class IncidentResponse(BaseModel):
     acknowledged_at: datetime | None
     acknowledged_by: str | None
     llm_fallback: bool
+    raw_event_ids: list[int] = Field(default_factory=list)
+    # deprecated: первый элемент raw_event_ids, оставлен для обратной совместимости
     raw_event_id: int | None = None
     anomaly_id: int | None = None
     host: str | None = None
 
     model_config = {"from_attributes": True}
+
+    @field_validator("raw_event_ids", mode="before")
+    @classmethod
+    def _coerce_raw_event_ids(cls, value: Any) -> list[int]:
+        """None из старых строк трактуем как пустой массив."""
+        return list(value) if value else []
+
+    @model_validator(mode="after")
+    def _sync_deprecated_raw_event_id(self) -> IncidentResponse:
+        """Поддерживаем согласованность массива и deprecated raw_event_id."""
+        if not self.raw_event_ids and self.raw_event_id is not None:
+            self.raw_event_ids = [self.raw_event_id]
+        if self.raw_event_id is None and self.raw_event_ids:
+            self.raw_event_id = self.raw_event_ids[0]
+        return self
+
+
+class IncidentDetailResponse(IncidentResponse):
+    """Инцидент с полным списком связанных событий безопасности."""
+
+    related_events: list[SecurityEventResponse] = Field(default_factory=list)
 
 
 class IncidentFilter(BaseModel):

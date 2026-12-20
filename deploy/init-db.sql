@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS incidents (
     recommended_action  TEXT,
     explanation         TEXT,
     status              VARCHAR(16) NOT NULL DEFAULT 'OPEN',
+    raw_event_ids       INTEGER[] DEFAULT '{}',
+    -- deprecated: первый элемент raw_event_ids, оставлен для обратной совместимости
     raw_event_id        INTEGER REFERENCES security_events(id),
     anomaly_id          INTEGER REFERENCES anomalies(id),
     acknowledged_at     TIMESTAMPTZ,
@@ -162,3 +164,5 @@ INSERT INTO mitre_techniques (technique_id, technique_name, tactic, description)
 ('T1055', 'Process Injection', 'Privilege Escalation', 'Adversaries may inject malicious code into processes resident in memory. These malicious processes may gain access to credentials stored in memory.'),
 ('T1005', 'Data from Local System', 'Collection', 'Adversaries may search local system sources, such as file systems and configuration files or local databases, to find files of interest and sensitive data prior to Exfiltration.')
 ON CONFLICT (technique_id) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_incidents_raw_event_ids ON incidents USING GIN (raw_event_ids);

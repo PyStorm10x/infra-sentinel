@@ -89,9 +89,17 @@ export interface Incident {
   acknowledged_by: string | null
   llm_fallback: boolean
   host?: string | null
+  raw_event_ids: number[]
   raw_event_id?: number | null
   anomaly_id?: number | null
 }
+
+export interface IncidentDetail extends Incident {
+  related_events: SecurityEvent[]
+}
+
+export const fetchIncidentDetail = (id: number) =>
+  api.get<IncidentDetail>(`/incidents/${id}`)
 
 export interface IncidentComment {
   id: number
