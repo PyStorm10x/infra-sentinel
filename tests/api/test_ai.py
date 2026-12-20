@@ -63,9 +63,7 @@ def _override_db(app: FastAPI, session: AsyncMock) -> None:
 
 
 def _fake_gigachat(answer: str = "Главные риски: SSH brute-force.") -> MagicMock:
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=answer))]
-    )
+    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=answer))])
     instance = MagicMock()
     instance.chat.return_value = response
     return instance
@@ -77,9 +75,7 @@ def chroma_docs():
     collection = SimpleNamespace(
         query=lambda **kwargs: {
             "documents": [["Фрагмент про SSH атаки", "Фрагмент про инциденты"]],
-            "metadatas": [
-                [{"source": "ssh-attacks.md"}, {"source": "incident-response.md"}]
-            ],
+            "metadatas": [[{"source": "ssh-attacks.md"}, {"source": "incident-response.md"}]],
         }
     )
     with patch("chromadb.HttpClient") as mock_chroma:
@@ -94,10 +90,7 @@ def test_situation_validation_errors() -> None:
 
     assert client.post("/api/v1/ai/situation", json={"hours": 0}).status_code == 422
     assert client.post("/api/v1/ai/situation", json={"hours": 500}).status_code == 422
-    assert (
-        client.post("/api/v1/ai/situation", json={"scope": "unknown"}).status_code
-        == 422
-    )
+    assert client.post("/api/v1/ai/situation", json={"scope": "unknown"}).status_code == 422
 
 
 def test_situation_without_llm_key_returns_503() -> None:
@@ -167,12 +160,8 @@ def test_situation_is_cached_between_calls(chroma_docs) -> None:
     fake_chat = _fake_gigachat("Сводка по метрикам.")
 
     with patch("gigachat.GigaChat", return_value=fake_chat) as mock_cls:
-        first = client.post(
-            "/api/v1/ai/situation", json={"scope": "metrics", "hours": 24}
-        )
-        second = client.post(
-            "/api/v1/ai/situation", json={"scope": "metrics", "hours": 24}
-        )
+        first = client.post("/api/v1/ai/situation", json={"scope": "metrics", "hours": 24})
+        second = client.post("/api/v1/ai/situation", json={"scope": "metrics", "hours": 24})
 
     assert first.status_code == 200
     assert second.status_code == 200

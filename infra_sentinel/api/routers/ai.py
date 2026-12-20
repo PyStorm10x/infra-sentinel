@@ -139,9 +139,7 @@ async def _collect_stats(session: AsyncSession, cutoff: datetime, scope: str) ->
 
     # ─── Инциденты ───
     stats["incidents_total"] = int(
-        await session.scalar(
-            select(func.count(Incident.id)).where(Incident.timestamp >= cutoff)
-        )
+        await session.scalar(select(func.count(Incident.id)).where(Incident.timestamp >= cutoff))
         or 0
     )
     rows = (
@@ -203,10 +201,7 @@ async def _collect_stats(session: AsyncSession, cutoff: datetime, scope: str) ->
 
     # ─── Аномалии ───
     stats["anomalies_total"] = int(
-        await session.scalar(
-            select(func.count(Anomaly.id)).where(Anomaly.timestamp >= cutoff)
-        )
-        or 0
+        await session.scalar(select(func.count(Anomaly.id)).where(Anomaly.timestamp >= cutoff)) or 0
     )
     rows = (
         await session.execute(
@@ -282,9 +277,7 @@ def _build_digest(stats: dict[str, Any], scope: str, hours: int) -> str:
         lines.append("Последние инциденты:")
         for item in recent:
             mitre = f", {item['mitre']}" if item.get("mitre") else ""
-            lines.append(
-                f"- [{item['severity']}] {item['title']} ({item['status']}{mitre})"
-            )
+            lines.append(f"- [{item['severity']}] {item['title']} ({item['status']}{mitre})")
 
     lines.append(
         f"События безопасности: всего {stats.get('events_total', 0)}; "
@@ -298,22 +291,17 @@ def _build_digest(stats: dict[str, Any], scope: str, hours: int) -> str:
     anomalies_by_metric = stats.get("anomalies_by_metric", [])
     anomaly_desc = (
         ", ".join(
-            f"{a['metric']}: {a['count']} (max score {a['max_score']})"
-            for a in anomalies_by_metric
+            f"{a['metric']}: {a['count']} (max score {a['max_score']})" for a in anomalies_by_metric
         )
         or "нет"
     )
-    lines.append(
-        f"Аномалии: всего {stats.get('anomalies_total', 0)}; по метрикам: {anomaly_desc}."
-    )
+    lines.append(f"Аномалии: всего {stats.get('anomalies_total', 0)}; по метрикам: {anomaly_desc}.")
 
     metrics = stats.get("metrics", [])
     if metrics:
         lines.append("Метрики (среднее / максимум / минимум):")
         for m in metrics:
-            lines.append(
-                f"- {m['metric']}: {m['avg']} / {m['max']} / {m['min']}"
-            )
+            lines.append(f"- {m['metric']}: {m['avg']} / {m['max']} / {m['min']}")
 
     return "\n".join(lines)
 
@@ -397,9 +385,7 @@ async def analyze_situation(
     """
     settings = request.app.state.settings
     if not settings.gigachat_auth_key:
-        raise HTTPException(
-            status_code=503, detail="LLM недоступен: не настроен GIGACHAT_AUTH_KEY"
-        )
+        raise HTTPException(status_code=503, detail="LLM недоступен: не настроен GIGACHAT_AUTH_KEY")
 
     cache: dict[str, tuple[float, SituationResponse]] = getattr(
         request.app.state, "ai_situation_cache", {}
