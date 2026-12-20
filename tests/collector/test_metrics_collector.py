@@ -242,9 +242,9 @@ async def test_save_metric_persists_to_database(
     mock_session.commit.assert_awaited_once()
 
 
-def test_metrics_interval_is_10_seconds(settings: Settings) -> None:
-    """Интервал сбора метрик должен быть 10 секунд по умолчанию."""
-    assert settings.collector.metrics_interval_seconds == 10
+def test_metrics_interval_is_30_seconds(settings: Settings) -> None:
+    """Интервал сбора метрик должен быть 30 секунд по умолчанию."""
+    assert settings.collector.metrics_interval_seconds == 30
 
 
 # ─── Prometheus export ───

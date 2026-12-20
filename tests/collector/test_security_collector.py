@@ -205,9 +205,9 @@ def test_save_event_skips_duplicate(collector: SecurityLogCollector) -> None:
     mock_session.commit.assert_not_called()
 
 
-def test_security_log_poll_interval_is_5_seconds(settings: Settings) -> None:
-    """Интервал опроса лога безопасности должен быть 5 секунд по умолчанию."""
-    assert settings.collector.security_log_poll_interval == 5
+def test_security_log_poll_interval_is_10_seconds(settings: Settings) -> None:
+    """Интервал опроса лога безопасности должен быть 10 секунд по умолчанию."""
+    assert settings.collector.security_log_poll_interval == 10
 
 
 def test_security_log_path_default(settings: Settings) -> None:

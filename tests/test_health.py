@@ -80,7 +80,7 @@ def test_grouped_views_are_backwards_compatible() -> None:
     assert settings.redis.port == 6379
     assert settings.chroma.port == 8001
     assert settings.collector.security_log_path == "/var/log/auth.log"
-    assert settings.analyzer.isolation_forest_contamination == 0.05
+    assert settings.analyzer.isolation_forest_contamination == 0.03
     assert settings.telegram.is_configured is False
 
 
