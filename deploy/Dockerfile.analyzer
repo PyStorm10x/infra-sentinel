@@ -31,8 +31,14 @@ RUN pip install --no-cache-dir .
 COPY infra_sentinel/ ./infra_sentinel/
 COPY scripts/ ./scripts/
 
+# Entrypoint собирает объединённый CA-бандл (системные CA + сертификаты
+# Минцифры из /certs) до запуска analyzer.
+COPY deploy/entrypoint-ca.sh /usr/local/bin/entrypoint-ca.sh
+RUN chmod +x /usr/local/bin/entrypoint-ca.sh
+
 # Health check (python:3.11-slim does not include curl)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD python -c "import os,sys; sys.exit(0 if os.path.exists('/tmp/analyzer-alive') else 1)" || exit 1
 
+ENTRYPOINT ["/usr/local/bin/entrypoint-ca.sh"]
 CMD ["python", "-m", "infra_sentinel.analyzer.main"]

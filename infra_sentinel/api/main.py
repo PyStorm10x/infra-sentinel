@@ -35,6 +35,14 @@ from infra_sentinel.api.routers import (
 )
 from infra_sentinel.core.config import Settings
 
+# Настройка логирования всего приложения. Формат одинаковый во всех сервисах:
+# время, имя логгера, уровень, сообщение. Именно этот формат разбирает promtail.
+# Без этого INFO-строки (reindex, индексация документации, инициализация
+# embedder) не попадают в docker logs — uvicorn настраивает только свои логгеры.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+)
 logger = logging.getLogger("infra-sentinel.api")
 
 

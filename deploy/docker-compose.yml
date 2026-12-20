@@ -75,9 +75,15 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8000
-      - REQUESTS_CA_BUNDLE=/certs/russian_trusted_root_ca_pem.crt
-      - SSL_CERT_FILE=/certs/russian_trusted_root_ca_pem.crt
+      # Объединённый бандл (системные CA + сертификаты Минцифры) собирается
+      # entrypoint-скриптом: GigaChat требует российские CA, HuggingFace —
+      # системные. С одним лишь российским сертификатом HF падает по TLS.
+      - REQUESTS_CA_BUNDLE=/tmp/ca-bundle.crt
+      - SSL_CERT_FILE=/tmp/ca-bundle.crt
       - SSL_CERT_DIR=/certs
+      # Отключает фоновую телеметрию ChromaDB (безвредный, но шумный
+      # ERROR про posthog в логах).
+      - ANONYMIZED_TELEMETRY=False
     volumes:
       # Общий кэш HuggingFace с analyzer: локальный fallback-эмбеддер
       # в API использует уже скачанную модель без повторной загрузки.
@@ -169,9 +175,15 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8000
-      - REQUESTS_CA_BUNDLE=/certs/russian_trusted_root_ca_pem.crt
-      - SSL_CERT_FILE=/certs/russian_trusted_root_ca_pem.crt
+      # Объединённый бандл (системные CA + сертификаты Минцифры) собирается
+      # entrypoint-скриптом: GigaChat требует российские CA, HuggingFace —
+      # системные. С одним лишь российским сертификатом HF падает по TLS.
+      - REQUESTS_CA_BUNDLE=/tmp/ca-bundle.crt
+      - SSL_CERT_FILE=/tmp/ca-bundle.crt
       - SSL_CERT_DIR=/certs
+      # Отключает фоновую телеметрию ChromaDB (безвредный, но шумный
+      # ERROR про posthog в логах).
+      - ANONYMIZED_TELEMETRY=False
     depends_on:
       db:
         condition: service_healthy
