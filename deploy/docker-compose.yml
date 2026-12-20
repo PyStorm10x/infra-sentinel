@@ -75,6 +75,12 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8000
+      - REQUESTS_CA_BUNDLE=/certs/russian_trusted_root_ca_pem.crt
+      - SSL_CERT_FILE=/certs/russian_trusted_root_ca_pem.crt
+      - SSL_CERT_DIR=/certs
+    volumes:
+      - ./certs/russian_trusted_root_ca_pem.crt:/certs/russian_trusted_root_ca_pem.crt:ro
+      - ./certs/russian_trusted_sub_ca_pem.crt:/certs/russian_trusted_sub_ca_pem.crt:ro
     depends_on:
       db:
         condition: service_healthy
@@ -158,6 +164,9 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8000
+      - REQUESTS_CA_BUNDLE=/certs/russian_trusted_root_ca_pem.crt
+      - SSL_CERT_FILE=/certs/russian_trusted_root_ca_pem.crt
+      - SSL_CERT_DIR=/certs
     depends_on:
       db:
         condition: service_healthy
@@ -167,6 +176,8 @@ services:
         condition: service_healthy
     volumes:
       - hf_cache:/root/.cache/huggingface
+      - ./certs/russian_trusted_root_ca_pem.crt:/certs/russian_trusted_root_ca_pem.crt:ro
+      - ./certs/russian_trusted_sub_ca_pem.crt:/certs/russian_trusted_sub_ca_pem.crt:ro
     networks:
       - sentinel-net
 
