@@ -41,9 +41,9 @@ scikit-learn (`infra_sentinel/analyzer/anomaly_detector.py`).
 ```python
 Anomaly(
     metric_id=...,
-    metric_name=max(...),   # cpu.percent или memory.percent
+    metric_name=max(...),  # cpu.percent или memory.percent
     value=...,
-    expected_value=50.0,    # TODO: заменить на статистику
+    expected_value=50.0,  # TODO: заменить на статистику
     score=abs(score_samples),
     host=...,
     description=...,

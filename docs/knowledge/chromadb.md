@@ -42,8 +42,8 @@ collection.add(
 collection.query(query_embeddings=[query_vec], n_results=4)
 # -> {"documents": [[...]], "metadatas": [[...]], "distances": [[...]], "ids": [[...]]}
 
-collection.get(include=[])          # только id (быстро)
-collection.peek(1)                  # первая запись — узнать размерность
+collection.get(include=[])  # только id (быстро)
+collection.peek(1)  # первая запись — узнать размерность
 collection.delete(ids=[...])
 collection.count()
 ```

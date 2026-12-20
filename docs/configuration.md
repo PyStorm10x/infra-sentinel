@@ -154,11 +154,11 @@
 ```python
 from infra_sentinel.core.config import settings
 
-settings.database.url          # асинхронный URL
-settings.database.sync_url     # синхронный (psycopg2)
-settings.chroma.url            # http://host:port
+settings.database.url  # асинхронный URL
+settings.database.sync_url  # синхронный (psycopg2)
+settings.chroma.url  # http://host:port
 settings.telegram.is_configured
-settings.gigachat.auth_key     # property без сеттера
+settings.gigachat.auth_key  # property без сеттера
 ```
 
 ### 4. SSL-сертификаты Минцифры

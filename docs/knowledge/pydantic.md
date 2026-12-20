@@ -13,6 +13,7 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     engine: Literal["gigachat", "local"] = "gigachat"
 
+
 class AskResponse(BaseModel):
     answer: str
     sources: list[str]

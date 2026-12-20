@@ -40,7 +40,7 @@ content = response.choices[0].message.content
 ### Эмбеддинги
 
 ```python
-giga.embeddings(texts=batch)   # батч до 32 текстов
+giga.embeddings(texts=batch)  # батч до 32 текстов
 ```
 
 Ответ разбирается `_parse_gigachat_embeddings` с упорядочиванием по `index`.

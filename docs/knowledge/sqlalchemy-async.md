@@ -11,6 +11,7 @@ ORM и SQL-инструментарий для Python. В проекте исп�
 engine = create_async_engine(settings.database.url, pool_pre_ping=True)
 async_session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
+
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     async with async_session_factory() as session:
         try:
@@ -32,10 +33,7 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
 from sqlalchemy import select
 
 stmt = (
-    select(Incident)
-    .where(Incident.status == "OPEN")
-    .order_by(Incident.timestamp.desc())
-    .limit(50)
+    select(Incident).where(Incident.status == "OPEN").order_by(Incident.timestamp.desc()).limit(50)
 )
 result = await session.execute(stmt)
 incidents = result.scalars().all()
@@ -72,10 +70,10 @@ stmt = select(func.count()).select_from(SecurityEvent).where(...)
 ## Запись и изменения
 
 ```python
-session.add(Metric(...))          # синхронно
-await session.flush()             # отправить INSERT, получить id
-await session.refresh(obj)        # перечитать поля
-await session.commit()            # зафиксировать транзакцию
+session.add(Metric(...))  # синхронно
+await session.flush()  # отправить INSERT, получить id
+await session.refresh(obj)  # перечитать поля
+await session.commit()  # зафиксировать транзакцию
 ```
 
 В Collector и Analyzer сессии создаются вручную (без FastAPI-зависимости):

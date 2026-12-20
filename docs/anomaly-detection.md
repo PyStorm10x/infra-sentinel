@@ -36,7 +36,7 @@
 ```python
 model = IsolationForest(contamination=0.03, n_estimators=100, random_state=42)
 model.fit(X)
-pred = model.predict(X_new)        # 1 — норма, -1 — аномалия
+pred = model.predict(X_new)  # 1 — норма, -1 — аномалия
 score = -model.score_samples(X_new)  # больше = аномальнее
 ```
 

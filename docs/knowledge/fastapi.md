@@ -42,7 +42,9 @@ app.include_router(incidents.router, prefix="/api/v1")
 ## Зависимости
 
 ```python
-async def verify_admin_key(request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+async def verify_admin_key(
+    request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")
+):
     settings = request.app.state.settings
     if not x_api_key or not secrets.compare_digest(x_api_key, settings.admin_api_key):
         raise HTTPException(status_code=401, detail="...")
@@ -104,6 +106,7 @@ raise HTTPException(status_code=404, detail="Инцидент не найден"
 
 ```python
 from fastapi.testclient import TestClient
+
 
 def test_limit():
     with TestClient(app) as client:
