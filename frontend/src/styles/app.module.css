@@ -1157,7 +1157,7 @@
   overflow-wrap: normal;
 }
 .aboutHeroPoints {
-  margin: 0 0 18px;
+  margin: 0 0 12px;
   padding-left: 0;
   display: flex;
   flex-direction: column;
@@ -1175,6 +1175,12 @@
   position: absolute;
   left: 0;
   color: var(--color-accent);
+}
+.aboutHowTo {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-dim);
 }
 .aboutAskBtn {
   display: flex;
@@ -1205,6 +1211,13 @@
    чтобы не было «хвоста» из осиротевших карточек на любой ширине. */
 .aboutTwoCol .infoGrid {
   grid-template-columns: repeat(2, 1fr);
+  flex: 1;
+  align-content: space-between;
+}
+@media (max-width: 600px) {
+  .aboutTwoCol .infoGrid {
+    grid-template-columns: 1fr;
+  }
 }
 /* Обёртка колонки: растягивает Card на всю высоту ячейки grid.
    flex + height:100% гарантируют, что рамка дотянется до низа. */
@@ -1219,9 +1232,15 @@
   display: flex;
   flex-direction: column;
 }
-/* Содержимое Card тоже растягиваем, чтобы внутренности не «прыгали». */
-.aboutCol > *:not(.aboutAskBtn) > * {
+/* Заголовок Card не растягиваем, а тело карточки занимает всю оставшуюся высоту,
+   чтобы стек и возможности заканчивались на одной линии. */
+.aboutCol > *:not(.aboutAskBtn) > h3 {
+  flex: 0 0 auto;
+}
+.aboutCardBody {
   flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 
 /* ─── About: tech layers ─── */
@@ -1229,6 +1248,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  flex: 1;
+  justify-content: space-between;
 }
 .aboutLayer {
   display: flex;
@@ -1239,6 +1260,12 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--color-text-muted);
+  margin-bottom: 2px;
+}
+.aboutLayerHint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-dim);
   margin-bottom: 8px;
 }
 .techBadgeBtn {
@@ -1261,12 +1288,28 @@
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 12px;
 }
+/* ADR-карточки: 21 штука → 7 ровных рядов по 3 на десктопе. */
+.aboutAdrGrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 1100px) {
+  .aboutAdrGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .aboutAdrGrid {
+    grid-template-columns: 1fr;
+  }
+}
 .infoCard {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: 14px;
   padding: 14px 16px;
   box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
   transition: transform 0.2s var(--ease-out-expo), box-shadow 0.2s var(--ease-out-expo),
     border-color 0.2s var(--ease-out-expo);
 }
@@ -1288,6 +1331,11 @@
 .infoCardTitle {
   font-size: 14px;
   color: var(--color-text);
+}
+.infoCardMore {
+  font-size: 11px;
+  margin-top: auto;
+  padding-top: 10px;
 }
 
 /* ─── About: модалка с секциями ─── */
