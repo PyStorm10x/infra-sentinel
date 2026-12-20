@@ -328,10 +328,13 @@ async def test_send_telegram_alert_not_configured(agent: LLMIncidentAgent) -> No
 @pytest.mark.asyncio
 async def test_process_security_event_creates_incident(agent: LLMIncidentAgent) -> None:
     """process_security_event создаёт инцидент из события безопасности."""
-    mock_event = MagicMock(spec=["id", "event_type", "raw_log"])
+    mock_event = MagicMock(spec=["id", "event_type", "raw_log", "source_ip"])
     mock_event.id = 99
     mock_event.event_type = "ssh_failed_login"
     mock_event.raw_log = "Failed password for root from 192.168.1.100"
+    mock_event.source_ip = None
+    # Проверяем старый путь через LLM.
+    agent.settings.llm_pattern_matching_enabled = False
 
     # Мокаем все зависимости
     mock_session = AsyncMock()
@@ -466,12 +469,62 @@ async def test_process_anomaly_creates_incident(agent: LLMIncidentAgent) -> None
     assert added_incident.mitre_technique_id == "T1499"
 
 
+# ─── Детерминированные правила (снижение расхода токенов) ───
+
+
+def test_try_pattern_match_known_type(agent: LLMIncidentAgent) -> None:
+    """Известный тип события возвращается без LLM."""
+    result = agent._try_pattern_match("ssh_failed_login", 5, "1.2.3.4")
+    assert result is not None
+    assert result["mitre_technique_id"] == "T1110"
+    assert result["severity"] == "LOW"
+    assert "5" in result["description"]
+    assert "1.2.3.4" in result["description"]
+    assert result["llm_fallback"] is False
+
+
+def test_try_pattern_match_unknown_type(agent: LLMIncidentAgent) -> None:
+    """Неизвестный тип возвращает None — нужен LLM."""
+    result = agent._try_pattern_match("weird_new_event", 3, "1.2.3.4")
+    assert result is None
+
+
+def test_try_pattern_match_disabled(agent: LLMIncidentAgent) -> None:
+    """При выключенном флаге всегда None — старое поведение."""
+    agent.settings.llm_pattern_matching_enabled = False
+    result = agent._try_pattern_match("ssh_failed_login", 5, "1.2.3.4")
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_process_aggregated_event_uses_pattern(
+    agent: LLMIncidentAgent,
+) -> None:
+    """Агрегированное SSH-событие не вызывает LLM."""
+    mock_agg_event = MagicMock()
+    mock_agg_event.event_type = "ssh_failed_login"
+    mock_agg_event.source_ip = "1.2.3.4"
+    mock_agg_event.cnt = 10
+    mock_agg_event.first_id = 123
+
+    mock_session = AsyncMock()
+    with (
+        patch.object(agent, "_create_incident_from_pattern", new=AsyncMock()) as create,
+        patch.object(agent, "_analyze_with_llm", new=AsyncMock()) as llm,
+    ):
+        await agent.process_aggregated_event(mock_session, mock_agg_event)
+        create.assert_awaited_once()
+        llm.assert_not_awaited()
+
+
 # ─── Агрегация событий (снижение расхода токенов) ───
 
 
 @pytest.mark.asyncio
 async def test_process_aggregated_event_creates_single_incident(agent: LLMIncidentAgent) -> None:
     """Агрегированное событие создаёт один инцидент вместо N."""
+    # Проверяем старый путь через LLM (без детерминированных правил).
+    agent.settings.llm_pattern_matching_enabled = False
     mock_agg_event = MagicMock()
     mock_agg_event.event_type = "ssh_failed_login"
     mock_agg_event.source_ip = "192.168.1.100"
@@ -557,6 +610,8 @@ async def test_process_aggregated_event_skips_existing_incident(
     agent: LLMIncidentAgent,
 ) -> None:
     """Если инцидент для IP уже есть — LLM не вызывается."""
+    # Проверяем старый путь: правило выключено, работает проверка дубликатов.
+    agent.settings.llm_pattern_matching_enabled = False
     mock_agg_event = MagicMock()
     mock_agg_event.event_type = "ssh_failed_login"
     mock_agg_event.source_ip = "192.168.1.100"

@@ -94,6 +94,87 @@ FALLBACK_INCIDENT = {
     "explanation": "Сервис LLM недоступен. Событие сохранено для ручного разбора.",
 }
 
+# Детерминированные правила для известных паттернов атак.
+# LLM вызывается только если событие НЕ попало в этот словарь.
+# Формат: event_type -> {technique, severity, title, description, action, explanation}
+# Подстановка {count} и {ip} происходит при формировании инцидента.
+KNOWN_PATTERNS: dict[str, dict[str, str]] = {
+    "ssh_failed_login": {
+        "technique": "T1110",
+        "severity": "LOW",
+        "title": "Неудачные попытки входа через SSH",
+        "description": (
+            "Обнаружено {count} неудачных попыток входа через SSH с IP {ip}. "
+            "Типичный брутфорс — автоматический перебор учётных данных."
+        ),
+        "action": (
+            "Проверьте, блокирует ли fail2ban данный IP. При массовых атаках "
+            "добавьте подсеть в blacklist или включите rate-limit на sshd."
+        ),
+        "explanation": (
+            "T1110 (Brute Force) — атака перебором паролей. Повторяющиеся "
+            "Failed password с одного IP почти всегда означают скрипт, а не "
+            "человека. Угроза низкая, пока не достигнут успешный вход."
+        ),
+    },
+    "ssh_invalid_user": {
+        "technique": "T1110.001",
+        "severity": "MEDIUM",
+        "title": "Попытки входа с несуществующими пользователями",
+        "description": (
+            "Обнаружено {count} попыток SSH-входа с невалидными именами "
+            "пользователей с IP {ip}. Признак разведки учётных записей."
+        ),
+        "action": (
+            "Проверьте, не используются ли в системе слабые/дефолтные имена. "
+            "Запретите вход для root, ограничьте AllowUsers."
+        ),
+        "explanation": (
+            "T1110.001 (Password Guessing) — перебор не только паролей, но и "
+            "имён пользователей. Часто предшествует успешному брутфорсу."
+        ),
+    },
+    "ssh_accepted_login": {
+        "technique": "T1078",
+        "severity": "LOW",
+        "title": "Успешный вход через SSH",
+        "description": ("Зафиксирован успешный SSH-вход с IP {ip}. Событие записано для аудита."),
+        "action": (
+            "Если вход ожидаемый — подтвердите инцидент. Если IP неизвестен — "
+            "немедленно проверьте, не скомпрометирован ли аккаунт."
+        ),
+        "explanation": (
+            "T1078 (Valid Accounts) — использование легитимных учётных данных. "
+            "Может быть как нормальным входом, так и следствием компрометации."
+        ),
+    },
+    "sudo_command": {
+        "technique": "T1548.003",
+        "severity": "LOW",
+        "title": "Вызов sudo",
+        "description": ("Пользователь выполнил команду через sudo с IP {ip} ({count} записей)."),
+        "action": (
+            "Проверьте контекст: административная работа или необычная "
+            "команда? При подозрении — поднимите severity до MEDIUM."
+        ),
+        "explanation": (
+            "T1548.003 (sudo) — легитимный механизм повышения привилегий. "
+            "Сам по себе не атака, но важен для аудита."
+        ),
+    },
+    "session_opened": {
+        "technique": "T1021.004",
+        "severity": "LOW",
+        "title": "Открытие SSH-сессии",
+        "description": ("Открыта SSH-сессия с IP {ip} ({count} записей)."),
+        "action": "Событие информационное, действий не требуется.",
+        "explanation": (
+            "T1021.004 (SSH) — легитимный удалённый доступ. Фиксируется для "
+            "построения цепочки событий."
+        ),
+    },
+}
+
 # Техники MITRE ATT&CK для наполнения векторной базы.
 #
 # Что такое MITRE ATT&CK: это публичный справочник приёмов, которые применяют
@@ -506,6 +587,70 @@ class LLMIncidentAgent:
             llm_fallback=True,
         )
 
+    def _try_pattern_match(
+        self,
+        event_type: str,
+        count: int,
+        source_ip: str | None,
+    ) -> dict | None:
+        """Попытаться сопоставить событие с известным паттерном.
+
+        Возвращает готовый dict для создания инцидента или None, если
+        паттерн неизвестен (тогда нужен LLM).
+        """
+        if not self.settings.llm_pattern_matching_enabled:
+            return None
+        pattern = KNOWN_PATTERNS.get(event_type)
+        if not pattern:
+            return None
+        ip_label = source_ip or "неизвестного IP"
+        return {
+            "incident_type": event_type,
+            "severity": pattern["severity"],
+            "mitre_technique_id": pattern["technique"],
+            "title": pattern["title"],
+            "description": pattern["description"].format(count=count, ip=ip_label),
+            "recommended_action": pattern["action"],
+            "explanation": pattern["explanation"],
+            "llm_fallback": False,  # это не fallback, это правило
+            "matched_by": "pattern",
+        }
+
+    async def _create_incident_from_pattern(
+        self,
+        session: AsyncSession,
+        pattern: dict,
+        first_event_id: int,
+        source_ip: str | None,
+        count: int,
+    ) -> None:
+        """Создать инцидент из детерминированного правила без LLM."""
+        now = datetime.now(UTC)
+        incident = Incident(
+            timestamp=now,
+            title=pattern["title"],
+            description=pattern["description"],
+            incident_type=pattern["incident_type"],
+            severity=pattern["severity"],
+            mitre_technique_id=pattern["mitre_technique_id"],
+            recommended_action=pattern["recommended_action"],
+            explanation=pattern["explanation"],
+            status="OPEN",
+            raw_event_id=first_event_id,
+            llm_fallback=False,
+            created_at=now,
+        )
+        session.add(incident)
+        await session.commit()
+        await session.refresh(incident)
+        logger.info(
+            "Created pattern incident #%d: %s (count=%d, ip=%s)",
+            incident.id,
+            pattern["incident_type"],
+            count,
+            source_ip,
+        )
+
     @staticmethod
     def _emit_incident_log(incident: Incident) -> None:
         """Вывести инцидент одной JSON-строкой для дашборда на Loki.
@@ -587,6 +732,29 @@ class LLMIncidentAgent:
         они дают достаточно смысла для поиска похожих техник.
         """
         async with self._session_factory() as session:
+            # Пробуем правило для одиночных событий тоже.
+            source_ip = str(event.source_ip) if getattr(event, "source_ip", None) else None
+            pattern_result = self._try_pattern_match(
+                event.event_type,
+                count=1,
+                source_ip=source_ip,
+            )
+            if pattern_result is not None:
+                logger.info(
+                    "Pattern matched: %s from %s, count=1 (LLM skipped)",
+                    event.event_type,
+                    source_ip,
+                )
+                exp.INCIDENTS_PATTERN_MATCHED.labels(event_type=event.event_type).inc()
+                await self._create_incident_from_pattern(
+                    session,
+                    pattern_result,
+                    event.id,
+                    source_ip,
+                    1,
+                )
+                return
+
             # Тривиальные INFO-события не требуют нейросети: инцидент
             # создаётся сразу, без запроса эмбеддингов в RAG и без GigaChat.
             if (
@@ -610,6 +778,8 @@ class LLMIncidentAgent:
             )
 
             # Разбираем нейросетью с найденным контекстом.
+            logger.info("No pattern for %s, calling LLM", event.event_type)
+            exp.INCIDENTS_LLM_CALLED.labels(event_type=event.event_type).inc()
             analysis = await self._analyze_with_llm(event.raw_log, mitre_context)
 
             # Создаём инцидент со ссылкой на исходное событие.
@@ -771,6 +941,21 @@ class LLMIncidentAgent:
                 await self.process_security_event(event)
             return
 
+        # Сначала пробуем детерминированное правило — экономим LLM-токены.
+        pattern_result = self._try_pattern_match(event_type, count, source_ip)
+        if pattern_result is not None:
+            logger.info(
+                "Pattern matched: %s from %s, count=%d (LLM skipped)",
+                event_type,
+                source_ip,
+                count,
+            )
+            exp.INCIDENTS_PATTERN_MATCHED.labels(event_type=event_type).inc()
+            await self._create_incident_from_pattern(
+                session, pattern_result, first_id, source_ip, count
+            )
+            return
+
         # Получаем первое событие для контекста
         event = await session.get(SecurityEvent, first_id)
         if not event:
@@ -801,6 +986,10 @@ class LLMIncidentAgent:
             description = f"Обнаружено {count} попытки {event_type} с IP {source_ip}"
         else:
             description = f"Обнаружено {count} попыток {event_type} с IP {source_ip}"
+
+        # Если правила нет — обычный путь через LLM.
+        logger.info("No pattern for %s, calling LLM", event_type)
+        exp.INCIDENTS_LLM_CALLED.labels(event_type=event_type).inc()
 
         # Вызываем LLM один раз (даже для одиночного события)
         rag_context = await self._search_mitre_rag(session, event_type, top_k=2)

@@ -148,3 +148,17 @@ INCIDENTS_AGGREGATED_GROUPS = Counter(
     "Количество агрегированных групп (один инцидент на группу)",
     registry=REGISTRY,
 )
+
+INCIDENTS_PATTERN_MATCHED = Counter(
+    "incidents_pattern_matched_total",
+    "Инцидентов создано через детерминированное правило (без LLM)",
+    labelnames=["event_type"],
+    registry=REGISTRY,
+)
+
+INCIDENTS_LLM_CALLED = Counter(
+    "incidents_llm_called_total",
+    "Инцидентов отправлено в LLM (правило не сработало)",
+    labelnames=["event_type"],
+    registry=REGISTRY,
+)

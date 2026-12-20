@@ -102,6 +102,7 @@ class Settings(BaseSettings):
         default=0.05, alias="ISOLATION_FOREST_CONTAMINATION"
     )
     mitre_data_path: str = Field(default="/app/data/mitre", alias="MITRE_DATA_PATH")
+    llm_pattern_matching_enabled: bool = Field(default=True, alias="LLM_PATTERN_MATCHING_ENABLED")
 
     # ─── Агрегация событий ───
     aggregation_window_minutes: int = Field(default=30, alias="AGGREGATION_WINDOW_MINUTES")
