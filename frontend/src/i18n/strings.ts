@@ -568,13 +568,13 @@ export const S = {
   aboutFooterBuild: 'Сборка',
 
   // ─── AI-сводка ситуации (по запросу) ───
-  aiOverviewTitle: 'AI-сводка ситуации',
+  aiOverviewTitle: 'AI Situation Summary',
   aiOverviewHint:
     'GigaChat проанализирует инциденты, события, аномалии и метрики за выбранный период. Запрос к LLM — только по нажатию.',
-  aiMetricsTitle: 'AI-анализ метрик',
+  aiMetricsTitle: 'AI Metrics Analysis',
   aiMetricsHint:
     'GigaChat оценит динамику метрик и найденные аномалии за выбранный период и предложит следующие шаги.',
-  aiEventsTitle: 'AI-разбор событий',
+  aiEventsTitle: 'AI Events Analysis',
   aiEventsHint:
     'GigaChat разберёт типы событий, активные Source IP и связанные инциденты за период.',
   aiAsk: 'Спросить AI',
@@ -587,19 +587,23 @@ export const S = {
   aiSources: 'Источники',
   aiPeriod: 'Период',
   aiHours: 'ч',
+  aiAskIncident: 'Спросить AI',
+  aiIncidentTitle: 'AI-разбор инцидента',
+  aiIncidentHint:
+    'Детальный разбор: причина, оценка угрозы, MITRE и шаги реагирования. Запрос к LLM — только по нажатию.',
+  colAi: 'AI',
 
   // ─── Metrics / Events: сводки и графики ───
-  metricsLatest: 'Последнее значение',
   metricsAvgShort: 'среднее',
   metricsMaxShort: 'максимум',
-  metricsTableTitle: 'Последние значения метрик',
-  eventsTotal: 'Событий за период',
-  eventsUniqueIps: 'Уникальных Source IP',
+  metricsTableTitle: 'Latest Metrics',
+  eventsTotal: 'Events',
+  eventsUniqueIps: 'Unique Source IPs',
   eventsHighCritical: 'HIGH / CRITICAL',
-  eventsTopType: 'Частый тип',
-  eventsByTypeTitle: 'События по типам',
-  eventsOverTime: 'События по времени',
-  eventsBySeverityTitle: 'События по критичности',
+  eventsTopType: 'Top Event Type',
+  eventsByTypeTitle: 'Security Events by Type',
+  eventsOverTime: 'Events Over Time',
+  eventsBySeverityTitle: 'Events by Severity',
 
   // ─── Dashboard: тренды и аннотации ───
   kpiLoadLabel: 'Загрузка CPU',

@@ -341,7 +341,12 @@ async def _retrieve_docs(request: Request, query: str) -> list[dict[str, str]]:
         return []
 
 
-def _ask_gigachat_sync(settings, system_prompt: str, user_prompt: str) -> str:
+def _ask_gigachat_sync(
+    settings,
+    system_prompt: str,
+    user_prompt: str,
+    max_tokens: int = 500,
+) -> str:
     """Синхронный вызов GigaChat-2 (запускается через asyncio.to_thread)."""
     from gigachat import GigaChat
 
@@ -357,7 +362,7 @@ def _ask_gigachat_sync(settings, system_prompt: str, user_prompt: str) -> str:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "max_tokens": 500,
+            "max_tokens": max_tokens,
         }
     )
     if hasattr(response, "choices") and response.choices:
@@ -432,4 +437,165 @@ async def analyze_situation(
         stats=stats,
     )
     cache[cache_key] = (now, response)
+    return response
+
+
+# ─── Детальный AI-разбор одного инцидента ───
+
+INCIDENT_CACHE_TTL_SECONDS = 300
+
+INCIDENT_SYSTEM_PROMPT = (
+    "Ты — SOC-аналитик Infra-Sentinel. По данным одного инцидента, связанным "
+    "событиям и фрагментам базы знаний дай детальный разбор: суть и возможная "
+    "причина, оценка угрозы, соответствие MITRE ATT&CK, что проверить в первую "
+    "очередь и конкретные шаги реагирования. Опирайся только на переданные данные "
+    "и фрагменты. Отвечай на русском, структурированно, до 220 слов, без выдумок."
+)
+
+
+class IncidentAiResponse(BaseModel):
+    """Результат AI-разбора одного инцидента."""
+
+    answer: str
+    incident_id: int
+    model: str = "GigaChat-2"
+    generated_at: datetime
+    sources: list[str] = Field(default_factory=list)
+
+
+async def _collect_incident_digest(
+    session: AsyncSession,
+    incident: Incident,
+) -> tuple[str, list[Any]]:
+    """Собирает компактное описание инцидента, связанных событий и аномалии."""
+    lines: list[str] = [
+        f"Инцидент #{incident.id}: {incident.title}",
+        f"Severity: {incident.severity}; статус: {incident.status}; "
+        f"тип: {incident.incident_type or 'не указан'}; "
+        f"хост: {incident.host or 'не указан'}.",
+        f"Время: {incident.timestamp.isoformat()}",
+    ]
+    if incident.mitre_technique_id:
+        lines.append(f"MITRE ATT&CK: {incident.mitre_technique_id}.")
+    if incident.description:
+        lines.append(f"Описание: {incident.description[:600]}")
+    if incident.explanation:
+        lines.append(f"Объяснение: {incident.explanation[:600]}")
+    if incident.recommended_action:
+        lines.append(f"Рекомендация системы: {incident.recommended_action[:400]}")
+    lines.append(f"LLM fallback: {'да' if incident.llm_fallback else 'нет'}.")
+
+    event_ids: list[int] = list(incident.raw_event_ids or [])
+    if not event_ids and incident.raw_event_id is not None:
+        event_ids = [incident.raw_event_id]
+
+    events: list[SecurityEvent] = []
+    if event_ids:
+        rows = await session.execute(
+            select(SecurityEvent)
+            .where(SecurityEvent.id.in_(event_ids))
+            .order_by(SecurityEvent.timestamp.asc())
+            .limit(10)
+        )
+        events = list(rows.scalars().all())
+
+    if events:
+        lines.append(f"Связанные события ({len(events)}):")
+        for ev in events:
+            lines.append(
+                f"- [{ev.severity}] {ev.event_type} от {ev.source_ip or '—'}, "
+                f"user={ev.user or '—'}, host={ev.host}; "
+                f"log: {(ev.raw_log or '')[:180]}"
+            )
+    else:
+        lines.append("Связанные события: нет данных.")
+
+    if incident.anomaly_id is not None:
+        anomaly = await session.get(Anomaly, incident.anomaly_id)
+        if anomaly is not None:
+            lines.append(
+                f"Аномалия: метрика {anomaly.metric_name or 'unknown'}, "
+                f"значение {anomaly.value}, ожидалось {anomaly.expected_value}, "
+                f"score {anomaly.score:.3f}, хост {anomaly.host}."
+            )
+    return "\n".join(lines), events
+
+
+@router.post(
+    "/incident/{incident_id}",
+    response_model=IncidentAiResponse,
+    summary="Детальный AI-разбор одного инцидента (по запросу)",
+)
+async def analyze_incident(
+    incident_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> IncidentAiResponse:
+    """Детальный разбор инцидента: данные БД + документация (RAG) → GigaChat-2.
+
+    Вызывается только по нажатию кнопки «Спросить AI» в строке инцидента.
+    Ответ кэшируется в памяти API на INCIDENT_CACHE_TTL_SECONDS, поэтому
+    повторные нажатия по тому же инциденту не тратят токены.
+    """
+    settings = request.app.state.settings
+    if not settings.gigachat_auth_key:
+        raise HTTPException(
+            status_code=503, detail="LLM недоступен: не настроен GIGACHAT_AUTH_KEY"
+        )
+
+    cache: dict[int, tuple[float, IncidentAiResponse]] = getattr(
+        request.app.state, "ai_incident_cache", {}
+    )
+    request.app.state.ai_incident_cache = cache
+    now = time.monotonic()
+    cached = cache.get(incident_id)
+    if cached and now - cached[0] < INCIDENT_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    incident = await session.get(Incident, incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Инцидент не найден")
+
+    digest, _events = await _collect_incident_digest(session, incident)
+    rag_query = " ".join(
+        part
+        for part in (
+            incident.title,
+            incident.incident_type or "",
+            incident.mitre_technique_id or "",
+            "реагирование на инциденты безопасность",
+        )
+        if part
+    )
+    docs = await _retrieve_docs(request, rag_query)
+    docs_context = "\n\n".join(f"[{d['source']}]\n{d['text']}" for d in docs)
+    user_prompt = (
+        f"Данные инцидента:\n{digest}\n\n"
+        + (f"Фрагменты базы знаний:\n{docs_context}\n\n" if docs_context else "")
+        + "Дай детальный разбор инцидента и рекомендации SOC-аналитику."
+    )
+
+    try:
+        answer = await asyncio.to_thread(
+            _ask_gigachat_sync,
+            settings,
+            INCIDENT_SYSTEM_PROMPT,
+            user_prompt,
+            600,
+        )
+    except Exception:
+        logger.exception("AI incident analysis LLM failed")
+        raise HTTPException(status_code=503, detail="LLM недоступен, попробуйте позже") from None
+
+    if not answer.strip():
+        raise HTTPException(status_code=503, detail="Пустой ответ модели")
+
+    response = IncidentAiResponse(
+        answer=answer.strip(),
+        incident_id=incident_id,
+        model="GigaChat-2",
+        generated_at=datetime.now(UTC),
+        sources=sorted({d["source"] for d in docs}),
+    )
+    cache[incident_id] = (now, response)
     return response

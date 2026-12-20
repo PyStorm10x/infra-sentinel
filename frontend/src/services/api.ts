@@ -182,6 +182,24 @@ export const askAiSituation = async (params: {
   return resp.data
 }
 
+export interface IncidentAiResponse {
+  answer: string
+  incident_id: number
+  model: string
+  generated_at: string
+  sources: string[]
+}
+
+/** Детальный AI-разбор одного инцидента: LLM вызывается только по нажатию. */
+export const askAiIncident = async (incidentId: number): Promise<IncidentAiResponse> => {
+  const resp = await api.post<IncidentAiResponse>(
+    `/ai/incident/${incidentId}`,
+    {},
+    { timeout: 60000 },
+  )
+  return resp.data
+}
+
 export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
 export const DEMO_API_KEY = import.meta.env.VITE_DEMO_API_KEY ?? ''
 

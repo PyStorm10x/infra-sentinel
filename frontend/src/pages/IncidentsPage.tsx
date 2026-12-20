@@ -4,8 +4,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import { S } from '../i18n/strings'
 import { formatDate } from '../lib/format'
-import { api, API_BASE, isDemoMode } from '../services/api'
-import type { Incident, SemanticSearchResponse, Severity } from '../services/api'
+import { api, API_BASE, askAiIncident, isDemoMode } from '../services/api'
+import type {
+  Incident,
+  IncidentAiResponse,
+  SemanticSearchResponse,
+  Severity,
+} from '../services/api'
 import { useIncidentStream } from '../hooks/useIncidentStream'
 import {
   ApiKeyGate,
@@ -30,6 +35,10 @@ export function IncidentsPage() {
   const [keyGate, setKeyGate] = useState(false)
   const [semanticQuery, setSemanticQuery] = useState('')
   const [semanticResult, setSemanticResult] = useState<SemanticSearchResponse | null>(null)
+  const [aiIncident, setAiIncident] = useState<Incident | null>(null)
+  const [aiResult, setAiResult] = useState<IncidentAiResponse | null>(null)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
@@ -102,6 +111,26 @@ export function IncidentsPage() {
       (await api.post<SemanticSearchResponse>('/incidents/search', { q: query })).data,
     onSuccess: (data) => setSemanticResult(data),
   })
+
+  // Детальный AI-разбор строки: LLM вызывается только по нажатию кнопки.
+  const runIncidentAi = async (incident: Incident) => {
+    setAiLoading(true)
+    setAiError('')
+    try {
+      setAiResult(await askAiIncident(incident.id))
+    } catch {
+      setAiError(S.aiError)
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  const openIncidentAi = (incident: Incident) => {
+    setAiIncident(incident)
+    setAiResult(null)
+    setAiError('')
+    void runIncidentAi(incident)
+  }
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
@@ -176,6 +205,23 @@ export function IncidentsPage() {
         ) : (
           <span className={styles.dim}>—</span>
         ),
+    },
+    {
+      key: 'ai',
+      header: S.colAi,
+      render: (i) => (
+        <button
+          type="button"
+          className={`${styles.button} ${styles.aiRowButton}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            openIncidentAi(i)
+          }}
+          title={S.aiIncidentHint}
+        >
+          {S.aiAskIncident}
+        </button>
+      ),
     },
   ]
 
@@ -427,6 +473,82 @@ export function IncidentsPage() {
             />
           </Card>
         </>
+      )}
+
+      {aiIncident && (
+        <div className={styles.modalBackdrop} onClick={() => setAiIncident(null)}>
+          <div
+            className={styles.modal}
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: 640, maxHeight: '85vh', overflowY: 'auto' }}
+            role="dialog"
+            aria-modal="true"
+            aria-label={S.aiIncidentTitle}
+          >
+            <h2 style={{ marginTop: 0, fontSize: 18 }}>{S.aiIncidentTitle}</h2>
+            <div className={styles.dim} style={{ marginTop: -6, marginBottom: 12 }}>
+              #{aiIncident.id} · {aiIncident.title}
+            </div>
+            <div className={styles.aiCard}>
+              <div className={styles.aiHeaderText}>
+                <span className={styles.aiBadge}>AI · GigaChat-2</span>
+                <span className={styles.aiHint}>{S.aiIncidentHint}</span>
+              </div>
+              {aiLoading && (
+                <div className={styles.aiLoading}>
+                  <span className={styles.aiSpinner} aria-hidden="true" />
+                  {S.aiThinking}
+                </div>
+              )}
+              {!aiLoading && aiError && <div className={styles.aiError}>{aiError}</div>}
+              {!aiLoading && aiResult && (
+                <div className={styles.aiResult}>
+                  <div className={styles.aiAnswer}>{aiResult.answer}</div>
+                  <div className={styles.aiMeta}>
+                    <span>
+                      {S.aiGenerated}: {formatDate(aiResult.generated_at)}
+                    </span>
+                    <span>·</span>
+                    <span>{aiResult.model}</span>
+                    {aiResult.sources.length > 0 && (
+                      <>
+                        <span>·</span>
+                        <span>
+                          {S.aiSources}: {aiResult.sources.join(', ')}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: 8,
+                marginTop: 16,
+              }}
+            >
+              {aiError && !aiLoading && (
+                <button
+                  type="button"
+                  className={styles.button}
+                  onClick={() => void runIncidentAi(aiIncident)}
+                >
+                  {S.btnRetry}
+                </button>
+              )}
+              <button
+                type="button"
+                className={`${styles.button} ${styles.buttonPrimary}`}
+                onClick={() => setAiIncident(null)}
+              >
+                {S.componentClose}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <Toast message={toast} onClose={() => setToast('')} />

@@ -183,6 +183,107 @@ def test_situation_llm_failure_returns_503(chroma_docs) -> None:
     assert "LLM недоступен" in resp.json()["detail"]
 
 
+def _incident(**overrides):
+    from datetime import UTC, datetime
+
+    base = {
+        "id": 42,
+        "title": "SSH brute-force",
+        "description": "Много неудачных попыток входа",
+        "incident_type": "brute_force",
+        "severity": "HIGH",
+        "mitre_technique_id": "T1110",
+        "recommended_action": "Заблокировать IP",
+        "explanation": "Серия неудачных логинов",
+        "status": "OPEN",
+        "llm_fallback": False,
+        "host": "web-01",
+        "timestamp": datetime(2026, 12, 20, 10, 0, tzinfo=UTC),
+        "raw_event_ids": [1, 2],
+        "raw_event_id": 1,
+        "anomaly_id": None,
+    }
+    base.update(overrides)
+    return SimpleNamespace(**base)
+
+
+def _incident_session(incident) -> AsyncMock:
+    session = AsyncMock()
+    session.get = AsyncMock(return_value=incident)
+    event = SimpleNamespace(
+        severity="HIGH",
+        event_type="ssh_failed_login",
+        source_ip="203.0.113.42",
+        user="root",
+        host="web-01",
+        raw_log="Failed password for root",
+    )
+    res = MagicMock()
+    res.scalars.return_value.all.return_value = [event]
+    session.execute = AsyncMock(return_value=res)
+    return session
+
+
+def test_incident_ai_unknown_returns_404(chroma_docs) -> None:
+    app = _make_app()
+    session = _incident_session(None)
+    _override_db(app, session)
+    client = TestClient(app)
+
+    resp = client.post("/api/v1/ai/incident/999")
+    assert resp.status_code == 404
+
+
+def test_incident_ai_without_llm_key_returns_503() -> None:
+    app = _make_app(with_llm_key=False)
+    client = TestClient(app)
+    resp = client.post("/api/v1/ai/incident/42")
+    assert resp.status_code == 503
+
+
+def test_incident_ai_returns_detailed_answer(chroma_docs) -> None:
+    app = _make_app()
+    _override_db(app, _incident_session(_incident()))
+    client = TestClient(app)
+    fake_chat = _fake_gigachat("Инцидент: brute-force SSH, техника T1110.")
+
+    with patch("gigachat.GigaChat", return_value=fake_chat):
+        resp = client.post("/api/v1/ai/incident/42")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["incident_id"] == 42
+    assert body["answer"] == "Инцидент: brute-force SSH, техника T1110."
+    assert body["sources"] == ["incident-response.md", "ssh-attacks.md"]
+
+    payload = fake_chat.chat.call_args.args[0]
+    assert payload["max_tokens"] == 600
+    user_prompt = payload["messages"][1]["content"]
+    assert "Инцидент #42: SSH brute-force" in user_prompt
+    assert "MITRE ATT&CK: T1110" in user_prompt
+    assert "Связанные события (1)" in user_prompt
+    assert "ssh_failed_login от 203.0.113.42" in user_prompt
+    assert "Фрагменты базы знаний" in user_prompt
+
+
+def test_incident_ai_is_cached(chroma_docs) -> None:
+    app = _make_app()
+    session = _incident_session(_incident())
+    _override_db(app, session)
+    client = TestClient(app)
+
+    with patch("gigachat.GigaChat", return_value=_fake_gigachat("Разбор.")) as mock_cls:
+        first = client.post("/api/v1/ai/incident/42")
+        second = client.post("/api/v1/ai/incident/42")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["answer"] == second.json()["answer"]
+    # Повторный запрос в пределах TTL не тратит токены и не ходит в БД.
+    assert mock_cls.call_count == 1
+    assert session.get.await_count == 1
+
+
 def test_build_digest_contains_key_sections() -> None:
     from infra_sentinel.api.routers.ai import _build_digest
 

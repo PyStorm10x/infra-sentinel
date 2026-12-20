@@ -1239,6 +1239,17 @@
   font-family: var(--mono);
   color: var(--text-dim);
 }
+/* Компактная кнопка «Спросить AI» в строке таблицы инцидентов. */
+.aiRowButton {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-color: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.aiRowButton:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
 
 /* ─── About: hero ─── */
 .aboutHero {
