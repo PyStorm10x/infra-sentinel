@@ -45,6 +45,17 @@ async def index_incidents() -> int:
 async def main() -> None:
     """Точка входа CLI."""
     logging.basicConfig(level=logging.INFO)
+    for _name in (
+        "sqlalchemy.engine",
+        "httpx",
+        "httpcore",
+        "sentence_transformers",
+        "huggingface_hub",
+        "chromadb.telemetry",
+    ):
+        logging.getLogger(_name).setLevel(
+            logging.CRITICAL if _name == "chromadb.telemetry" else logging.WARNING
+        )
     await index_incidents()
 
 

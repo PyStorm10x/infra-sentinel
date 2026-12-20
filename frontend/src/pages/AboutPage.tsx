@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { S } from '../i18n/strings'
-import { askDocs } from '../services/api'
+import { askDocs, type DocsEngine } from '../services/api'
 import { Card } from '../components/ui'
 import styles from '../styles/app.module.css'
 
@@ -268,10 +268,11 @@ function TechModal({
 // ─── Чат по документации ───
 type ChatMsg = { role: 'user' | 'assistant'; text: string; sources?: string[] }
 
-function AskModal({ onClose }: { onClose: () => void }) {
+function AskModal({ engine, onClose }: { engine: DocsEngine; onClose: () => void }) {
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<ChatMsg[]>([])
   const [pending, setPending] = useState(false)
+  const title = engine === 'local' ? S.aboutAskTitleLocal : S.aboutAskTitleGigachat
 
   const send = async () => {
     const q = input.trim()
@@ -280,7 +281,7 @@ function AskModal({ onClose }: { onClose: () => void }) {
     setInput('')
     setPending(true)
     try {
-      const resp = await askDocs(q)
+      const resp = await askDocs(q, engine)
       setMessages((m) => [
         ...m,
         { role: 'assistant', text: resp.answer, sources: resp.sources },
@@ -305,9 +306,14 @@ function AskModal({ onClose }: { onClose: () => void }) {
         }}
         role="dialog"
         aria-modal="true"
-        aria-label={S.aboutAskTitle}
+        aria-label={title}
       >
-        <h2 style={{ marginTop: 0, fontSize: 18 }}>{S.aboutAskTitle}</h2>
+        <h2 style={{ marginTop: 0, fontSize: 18 }}>{title}</h2>
+        {engine === 'local' && (
+          <div className={styles.dim} style={{ fontSize: 12, marginBottom: 10 }}>
+            {S.aboutAskLocalNote}
+          </div>
+        )}
         <div className={styles.chatLog}>
           {messages.length === 0 && <div className={styles.dim}>{S.aboutAskEmpty}</div>}
           {messages.map((m, i) => (
@@ -364,11 +370,11 @@ export function AboutPage() {
   )
   const [activeFeature, setActiveFeature] = useState<Feature | null>(null)
   const [activeAdr, setActiveAdr] = useState<Adr | null>(null)
-  const [askOpen, setAskOpen] = useState(false)
+  const [askEngine, setAskEngine] = useState<DocsEngine | null>(null)
 
   return (
     <div className={styles.stack}>
-      {/* ─── 1. Hero: текст + кнопка чата (без метрик, без диаграммы) ─── */}
+      {/* ─── 1. Hero: текст (без метрик, без диаграммы) ─── */}
       <div className={styles.aboutHero}>
         <div>
           <h1 className={styles.pageTitle}>{S.appTitle}</h1>
@@ -378,23 +384,21 @@ export function AboutPage() {
             <li>{S.aboutHeroPoint2}</li>
             <li>{S.aboutHeroPoint3}</li>
           </ul>
-          <button
-            type="button"
-            className={`${styles.button} ${styles.buttonPrimary} ${styles.aboutAskBtn}`}
-            onClick={() => setAskOpen(true)}
-          >
-            {S.aboutAskButton}
-          </button>
-          <div className={styles.dim} style={{ fontSize: 12, marginTop: 8 }}>
-            {S.aboutAskHint}
-          </div>
         </div>
       </div>
 
       {/* ─── 2. Технологии (слева) + Возможности (справа) — две колонки ─── */}
       <div className={styles.aboutTwoCol}>
-        {/* Левая колонка: технологии по слоям (бейджи → модалка) */}
+        {/* Левая колонка: кнопка GigaChat + технологии по слоям (бейджи → модалка) */}
         <div className={styles.aboutCol}>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.buttonPrimary} ${styles.aboutAskBtn}`}
+            onClick={() => setAskEngine('gigachat')}
+            title={S.aboutAskHint}
+          >
+            {S.aboutAskGigachat}
+          </button>
           <Card title={S.aboutTechLayers}>
             <div className={styles.aboutLayers}>
               {LAYERS.map((layer) => (
@@ -419,8 +423,16 @@ export function AboutPage() {
           </Card>
         </div>
 
-        {/* Правая колонка: возможности (карточки → модалка, паттерн HealthPage) */}
+        {/* Правая колонка: кнопка локальной модели + возможности (карточки → модалка) */}
         <div className={styles.aboutCol}>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.aboutAskBtn}`}
+            onClick={() => setAskEngine('local')}
+            title={S.aboutAskLocalHint}
+          >
+            {S.aboutAskLocal}
+          </button>
           <Card title={S.aboutFeatures}>
             <div className={styles.dim} style={{ marginBottom: 10 }}>
               {S.aboutFeaturesHint}
@@ -522,7 +534,9 @@ export function AboutPage() {
           onClose={() => setActiveAdr(null)}
         />
       )}
-      {askOpen && <AskModal onClose={() => setAskOpen(false)} />}
+      {askEngine && (
+        <AskModal engine={askEngine} onClose={() => setAskEngine(null)} />
+      )}
     </div>
   )
 }

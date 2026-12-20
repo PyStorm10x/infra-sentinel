@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -18,6 +19,7 @@ from infra_sentinel.api.docs_index import (
     embedder_identity,
     index_docs,
 )
+from infra_sentinel.api.local_llm import LocalLLM
 
 logger = logging.getLogger("infra-sentinel.docs-chat")
 
@@ -28,14 +30,71 @@ ASK_SYSTEM_PROMPT = """Ты — ассистент по проекту Infra-Sen
 Если ответа в контексте нет — честно скажи: «В документации этого нет».
 Не выдумывай. Форматируй перечисления маркерами."""
 
+# Для небольшой локальной модели (Qwen2.5-0.5B) инструкции максимально короткие и
+# повторяются в конце пользовательского сообщения: маленькие модели лучше следуют
+# правилам, которые стоят ближе к вопросу, и не перегружаются длинным system-промптом.
+LOCAL_SYSTEM_PROMPT = """Ты — ассистент по проекту Infra-Sentinel. Отвечай только на русском языке.
+Используй только факты из фрагментов документации, которые пришлёт пользователь.
+Не придумывай. Если ответа во фрагментах нет — напиши: «В документации этого нет»."""
+
+LOCAL_CHUNK_CHARS = 600
+LOCAL_MAX_WORDS = 120
+LOCAL_NO_ANSWER = "В документации этого нет"
+
+
+def _build_local_user_prompt(question: str, hits: list[dict]) -> str:
+    """Собирает промпт для локальной LLM: контекст → вопрос → напоминание правил.
+
+    Нумерованные фрагменты с источником помогают модели отличать документацию
+    от вопроса, а повтор правил в конце снижает риск ответа не по-русски или
+    выдумки — особенно на модели 0.5B.
+    """
+    parts = [
+        f"Фрагмент {i} ({h['source']}):\n{h['text'][:LOCAL_CHUNK_CHARS]}"
+        for i, h in enumerate(hits, 1)
+    ]
+    context = "\n\n".join(parts)
+    return (
+        f"Фрагменты документации:\n{context}\n\n"
+        f"Вопрос: {question}\n\n"
+        f"Ответь на русском языке, кратко (до {LOCAL_MAX_WORDS} слов), только по этим фрагментам. "
+        "Можно коротким списком с «- ». Не повторяй вопрос. "
+        f"Если ответа во фрагментах нет — напиши: «{LOCAL_NO_ANSWER}».\n"
+        "Ответ:"
+    )
+
+
+def _clean_local_answer(answer: str) -> str:
+    """Убирает типичные для маленькой модели префиксы вроде «Ответ:»."""
+    text = answer.strip()
+    for prefix in ("Ответ:", "Ассистент:", "Assistant:"):
+        if text.startswith(prefix):
+            text = text[len(prefix) :].lstrip()
+            break
+    return text.strip()
+
+
+AskEngine = Literal["gigachat", "local"]
+
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
+    engine: AskEngine = "gigachat"
 
 
 class AskResponse(BaseModel):
     answer: str
     sources: list[str]
+    engine: AskEngine = "gigachat"
+
+
+def _get_local_llm(request: Request) -> LocalLLM:
+    """Лениво создаёт и кэширует локальную LLM в app.state."""
+    llm = getattr(request.app.state, "local_llm", None)
+    if llm is None:
+        llm = LocalLLM(request.app.state.settings.local_llm_model)
+        request.app.state.local_llm = llm
+    return llm
 
 
 @router.post(
@@ -101,36 +160,58 @@ async def ask_about_project(
             True,
         )
 
-    # 3. Контекст → GigaChat
+    # 3. Контекст → выбранная модель (GigaChat или локальная LLM)
     context = "\n\n---\n".join(f"[{h['source']}]\n{h['text'][:800]}" for h in hits)
-    messages = [
-        {"role": "system", "content": ASK_SYSTEM_PROMPT},
-        {"role": "user", "content": f"Документация:\n{context}\n\nВопрос: {data.question}"},
-    ]
+    user_prompt = f"Документация:\n{context}\n\nВопрос: {data.question}"
 
-    def _chat() -> str:
-        from gigachat import GigaChat
+    if data.engine == "local":
+        local_llm = _get_local_llm(request)
+        local_messages = [
+            {"role": "system", "content": LOCAL_SYSTEM_PROMPT},
+            {"role": "user", "content": _build_local_user_prompt(data.question, hits)},
+        ]
+        try:
+            answer = _clean_local_answer(await local_llm.generate(local_messages))
+        except Exception:
+            logger.exception("Docs chat local LLM failed")
+            raise HTTPException(
+                status_code=503, detail="Локальная модель недоступна, попробуйте позже"
+            ) from None
+    else:
+        messages = [
+            {"role": "system", "content": ASK_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
 
-        chat = GigaChat(
-            credentials=settings.gigachat.auth_key,
-            scope=settings.gigachat.scope,
-            verify_ssl_certs=settings.gigachat.verify_ssl,
-            model="GigaChat-2",
-        )
-        resp = chat.chat({"messages": messages, "max_tokens": 400})
-        if hasattr(resp, "choices") and resp.choices:
-            return resp.choices[0].message.content or ""
-        if isinstance(resp, dict) and resp.get("choices"):
-            return resp["choices"][0]["message"]["content"] or ""
-        return ""
+        def _chat() -> str:
+            from gigachat import GigaChat
 
-    try:
-        answer = await asyncio.to_thread(_chat)
-    except Exception:
-        logger.exception("Docs chat LLM failed")
-        raise HTTPException(status_code=503, detail="LLM недоступен, попробуйте позже") from None
+            chat = GigaChat(
+                credentials=settings.gigachat.auth_key,
+                scope=settings.gigachat.scope,
+                verify_ssl_certs=settings.gigachat.verify_ssl,
+                model="GigaChat-2",
+            )
+            resp = chat.chat({"messages": messages, "max_tokens": 400})
+            if hasattr(resp, "choices") and resp.choices:
+                return resp.choices[0].message.content or ""
+            if isinstance(resp, dict) and resp.get("choices"):
+                return resp["choices"][0]["message"]["content"] or ""
+            return ""
+
+        try:
+            answer = await asyncio.to_thread(_chat)
+        except Exception:
+            logger.exception("Docs chat LLM failed")
+            raise HTTPException(
+                status_code=503, detail="LLM недоступен, попробуйте позже"
+            ) from None
 
     if not answer.strip():
         raise HTTPException(status_code=503, detail="Пустой ответ модели")
 
-    return AskResponse(answer=answer.strip(), sources=sorted({h["source"] for h in hits}))
+    return AskResponse(
+        answer=answer.strip(),
+        sources=sorted({h["source"] for h in hits}),
+        engine=data.engine,
+    )

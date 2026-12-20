@@ -43,6 +43,20 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
 )
+# Сторонние библиотеки на INFO слишком шумные: SQLAlchemy echo в development
+# печатает каждый запрос, httpx/huggingface/sentence-transformers — каждый
+# HTTP-запрос и шаг загрузки, телеметрия ChromaDB — безвредный ERROR posthog.
+for _name in (
+    "sqlalchemy.engine",
+    "httpx",
+    "httpcore",
+    "sentence_transformers",
+    "huggingface_hub",
+    "chromadb.telemetry",
+):
+    logging.getLogger(_name).setLevel(
+        logging.CRITICAL if _name == "chromadb.telemetry" else logging.WARNING
+    )
 logger = logging.getLogger("infra-sentinel.api")
 
 

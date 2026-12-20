@@ -504,6 +504,20 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 async def main(argv: list[str] | None = None) -> None:
     """Точка входа CLI для ручного запуска."""
     logging.basicConfig(level=logging.INFO)
+    # Сторонние библиотеки на INFO слишком шумные: SQLAlchemy echo в development
+    # печатает каждый запрос, httpx/huggingface/sentence-transformers — каждый
+    # HTTP-запрос и шаг загрузки, телеметрия ChromaDB — безвредный ERROR posthog.
+    for _name in (
+        "sqlalchemy.engine",
+        "httpx",
+        "httpcore",
+        "sentence_transformers",
+        "huggingface_hub",
+        "chromadb.telemetry",
+    ):
+        logging.getLogger(_name).setLevel(
+            logging.CRITICAL if _name == "chromadb.telemetry" else logging.WARNING
+        )
     args = _parse_args(argv)
     from infra_sentinel.analyzer.embedder import create_embedder
     from infra_sentinel.core.config import Settings

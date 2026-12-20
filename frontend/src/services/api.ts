@@ -139,13 +139,23 @@ export const setEmbeddingProvider = (data: {
   model: string
 }) => api.post('/settings/embedding-provider', data)
 
+export type DocsEngine = 'gigachat' | 'local'
+
 export interface DocsAnswer {
   answer: string
   sources: string[]
+  engine?: DocsEngine
 }
 
-export const askDocs = async (question: string): Promise<DocsAnswer> => {
-  const resp = await api.post<DocsAnswer>('/docs/ask', { question }, { timeout: 30000 })
+export const askDocs = async (
+  question: string,
+  engine: DocsEngine = 'gigachat',
+): Promise<DocsAnswer> => {
+  const resp = await api.post<DocsAnswer>(
+    '/docs/ask',
+    { question, engine },
+    { timeout: engine === 'local' ? 120000 : 30000 },
+  )
   return resp.data
 }
 

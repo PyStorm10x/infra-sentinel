@@ -219,11 +219,17 @@ export const S = {
     'Полностью контейнеризовано: 13 сервисов, деплой через GitHub Actions за минуты',
   aboutHeroPoint3:
     'AI не блокирует систему: при отказе LLM инциденты создаются через fallback',
-  aboutAskButton: '💬 Спросить ИИ о проекте',
+  aboutAskGigachat: '💬 Спросить GigaChat о проекте',
+  aboutAskLocal: '💬 Спросить локальную модель',
   aboutAskHint: 'Ответит на основе документации: архитектура, ADR, фичи',
+  aboutAskLocalHint: 'Локальная LLM (Qwen2.5-0.5B) на CPU: первый ответ дольше',
 
   // ─── About: чат ───
   aboutAskTitle: 'Ассистент по документации',
+  aboutAskTitleGigachat: 'Ассистент по документации · GigaChat',
+  aboutAskTitleLocal: 'Ассистент по документации · локальная модель',
+  aboutAskLocalNote:
+    'Отвечает локальная модель Qwen2.5-0.5B на CPU: первый запрос загружает модель и может занять до минуты.',
   aboutAskPlaceholder: 'Например: как устроена агрегация SSH-событий?',
   aboutAskSend: 'Спросить',
   aboutAskThinking: 'Думаю…',

@@ -1177,8 +1177,16 @@
   color: var(--color-accent);
 }
 .aboutAskBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
   font-size: 15px;
   padding: 11px 20px;
+  margin-bottom: 12px;
+  flex: 0 0 auto;
 }
 
 /* ─── About: две колонки — стек слева, возможности справа ─── */
@@ -1205,14 +1213,14 @@
   flex-direction: column;
   min-height: 0;
 }
-.aboutCol > * {
+.aboutCol > *:not(.aboutAskBtn) {
   flex: 1;
   height: 100%;
   display: flex;
   flex-direction: column;
 }
 /* Содержимое Card тоже растягиваем, чтобы внутренности не «прыгали». */
-.aboutCol > * > * {
+.aboutCol > *:not(.aboutAskBtn) > * {
   flex: 1;
 }
 

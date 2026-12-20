@@ -78,6 +78,12 @@ class Settings(BaseSettings):
         alias="LOCAL_EMBEDDING_MODEL",
     )
 
+    # ─── Локальная генеративная LLM (ответы в чате по документации) ───
+    local_llm_model: str = Field(
+        default="Qwen/Qwen2.5-0.5B-Instruct",
+        alias="LOCAL_LLM_MODEL",
+    )
+
     # ─── Telegram ───
     telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
     telegram_chat_id: str = Field(default="", alias="TELEGRAM_CHAT_ID")

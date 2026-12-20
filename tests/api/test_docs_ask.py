@@ -49,6 +49,90 @@ def test_ask_no_docs_returns_friendly(client: TestClient) -> None:
     assert "answer" in resp.json()
 
 
+def test_ask_invalid_engine_rejected(client: TestClient) -> None:
+    resp = client.post(
+        "/api/v1/docs/ask",
+        json={"question": "Как устроена агрегация?", "engine": "gpt"},
+    )
+    assert resp.status_code == 422
+
+
+def test_ask_local_engine_uses_local_llm(client: TestClient) -> None:
+    """engine=local отвечает через локальную LLM, не вызывая GigaChat."""
+    from unittest.mock import AsyncMock
+
+    async def fake_embed(texts):
+        return [[0.1] * 1024 for _ in texts]
+
+    client.app.state.embedder = SimpleNamespace(  # type: ignore[attr-defined]
+        embed=fake_embed, identity="local:model-a"
+    )
+    local_llm = SimpleNamespace(generate=AsyncMock(return_value="Локальный ответ"))
+    client.app.state.local_llm = local_llm  # type: ignore[attr-defined]
+
+    collection = SimpleNamespace(
+        metadata={"embedder": "local:model-a"},
+        query=lambda **kwargs: {
+            "documents": [["фрагмент"]],
+            "metadatas": [[{"source": "docs/a.md"}]],
+        },
+    )
+    with patch("chromadb.HttpClient") as mock_chroma:
+        mock_chroma.return_value.get_collection.return_value = collection
+        resp = client.post(
+            "/api/v1/docs/ask",
+            json={"question": "Как устроена агрегация?", "engine": "local"},
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["answer"] == "Локальный ответ"
+    assert body["engine"] == "local"
+    assert body["sources"] == ["docs/a.md"]
+    local_llm.generate.assert_awaited_once()
+
+
+async def test_local_llm_generate_delegates_to_thread() -> None:
+    from infra_sentinel.api.local_llm import LocalLLM
+
+    llm = LocalLLM("test-model")
+    llm._generate_sync = lambda messages: "ok"  # type: ignore[method-assign]
+    assert await llm.generate([{"role": "user", "content": "hi"}]) == "ok"
+
+
+def test_local_prompt_has_fragments_question_and_rules() -> None:
+    """Промпт локальной модели: нумерованные фрагменты, вопрос и повтор правил в конце."""
+    from infra_sentinel.api.routers.docs import _build_local_user_prompt
+
+    hits = [
+        {"text": "Текст первого фрагмента", "source": "docs/a.md"},
+        {"text": "Текст второго фрагмента", "source": "docs/b.md"},
+    ]
+    prompt = _build_local_user_prompt("Как устроена агрегация?", hits)
+
+    assert "Фрагмент 1 (docs/a.md)" in prompt
+    assert "Фрагмент 2 (docs/b.md)" in prompt
+    assert "Вопрос: Как устроена агрегация?" in prompt
+    assert prompt.rstrip().endswith("Ответ:")
+    assert "В документации этого нет" in prompt
+    assert "на русском" in prompt
+
+
+def test_local_prompt_truncates_long_chunks() -> None:
+    from infra_sentinel.api.routers.docs import LOCAL_CHUNK_CHARS, _build_local_user_prompt
+
+    prompt = _build_local_user_prompt("Вопрос про модуль?", [{"text": "а" * 5000, "source": "x"}])
+    assert "а" * LOCAL_CHUNK_CHARS in prompt
+    assert "а" * (LOCAL_CHUNK_CHARS + 1) not in prompt
+
+
+def test_clean_local_answer_strips_prefix() -> None:
+    from infra_sentinel.api.routers.docs import _clean_local_answer
+
+    assert _clean_local_answer("  Ответ: Агрегация работает так.  ") == "Агрегация работает так."
+    assert _clean_local_answer("Ассистент: Готово") == "Готово"
+    assert _clean_local_answer("Обычный ответ") == "Обычный ответ"
+
+
 def test_chunk_markdown_splits_by_headers() -> None:
     from infra_sentinel.api.docs_index import chunk_markdown
 
