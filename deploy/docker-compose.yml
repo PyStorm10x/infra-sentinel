@@ -79,12 +79,17 @@ services:
       - SSL_CERT_FILE=/certs/russian_trusted_root_ca_pem.crt
       - SSL_CERT_DIR=/certs
     volumes:
+      # Общий кэш HuggingFace с analyzer: локальный fallback-эмбеддер
+      # в API использует уже скачанную модель без повторной загрузки.
+      - hf_cache:/root/.cache/huggingface
       - ./certs/russian_trusted_root_ca_pem.crt:/certs/russian_trusted_root_ca_pem.crt:ro
       - ./certs/russian_trusted_sub_ca_pem.crt:/certs/russian_trusted_sub_ca_pem.crt:ro
     depends_on:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      chromadb:
         condition: service_healthy
     healthcheck:
       test:

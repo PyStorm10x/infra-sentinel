@@ -127,6 +127,8 @@ async def lifespan(app: FastAPI):
     # идемпотентна: если коллекция уже наполнена и модель не менялась,
     # она завершается за ~100 мс (только проверка счётчика).
     async def _background_reindex():
+        # Переиндексация MITRE/инцидентов и индексация документации —
+        # независимые задачи: сбой одной не должен блокировать другую.
         try:
             # Импортируем здесь, а не на уровне модуля: скрипт тяжёлый
             # (chromadb, sentence-transformers), и его импорт при старте
@@ -135,14 +137,17 @@ async def lifespan(app: FastAPI):
 
             await reindex_chroma(settings, app.state.embedder)
             logger.info("ChromaDB reindex completed at startup")
-
-            from infra_sentinel.api.docs_index import index_docs
-
-            await index_docs(app.state.embedder, settings.chroma.host, settings.chroma.port)
         except Exception:
             # Сбой переиндексации не должен ронять API: семантический поиск
             # просто вернёт пустой результат до следующего рестарта.
             logger.exception("ChromaDB reindex failed at startup")
+
+        try:
+            from infra_sentinel.api.docs_index import index_docs
+
+            await index_docs(app.state.embedder, settings.chroma.host, settings.chroma.port)
+        except Exception:
+            logger.exception("Docs index failed at startup")
 
     # Запускаем переиндексацию параллельно со стартом API. Если она долгая
     # (первая загрузка модели ~30 сек), API всё равно отвечает на healthcheck.

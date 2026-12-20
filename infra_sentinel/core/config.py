@@ -92,14 +92,14 @@ class Settings(BaseSettings):
     secret_key: str = Field(default="change-me-in-production-too", alias="SECRET_KEY")
 
     # ─── Коллектор ───
-    metrics_interval_seconds: int = Field(default=10, alias="METRICS_INTERVAL_SECONDS")
+    metrics_interval_seconds: int = Field(default=30, alias="METRICS_INTERVAL_SECONDS")
     security_log_path: str = Field(default="/var/log/auth.log", alias="SECURITY_LOG_PATH")
-    security_log_poll_interval: int = Field(default=5, alias="SECURITY_LOG_POLL_INTERVAL")
+    security_log_poll_interval: int = Field(default=10, alias="SECURITY_LOG_POLL_INTERVAL")
 
     # ─── Анализатор ───
-    anomaly_threshold: float = Field(default=0.85, alias="ANOMALY_THRESHOLD")
+    anomaly_threshold: float = Field(default=0.9, alias="ANOMALY_THRESHOLD")
     isolation_forest_contamination: float = Field(
-        default=0.05, alias="ISOLATION_FOREST_CONTAMINATION"
+        default=0.03, alias="ISOLATION_FOREST_CONTAMINATION"
     )
     mitre_data_path: str = Field(default="/app/data/mitre", alias="MITRE_DATA_PATH")
     llm_pattern_matching_enabled: bool = Field(default=True, alias="LLM_PATTERN_MATCHING_ENABLED")

@@ -45,6 +45,7 @@ async def ask_about_project(data: AskRequest, request: Request) -> AskResponse:
     try:
         query_embedding = (await embedder.embed([data.question]))[0]
     except Exception:
+        logger.exception("Docs ask embedding failed")
         raise HTTPException(status_code=503, detail="Эмбеддинги недоступны") from None
 
     # 2. Поиск по документации (блокирующий вызов — в поток)
@@ -64,6 +65,7 @@ async def ask_about_project(data: AskRequest, request: Request) -> AskResponse:
         ]
 
     hits = await asyncio.to_thread(_search)
+    logger.info("Docs ask: %d chunks found for question %r", len(hits), data.question[:80])
     if not hits:
         return AskResponse(
             answer="База документации ещё не проиндексирована. Повторите попытку через минуту.",
