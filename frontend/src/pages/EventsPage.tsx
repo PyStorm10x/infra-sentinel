@@ -1,32 +1,34 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
-const GLASS_TOOLTIP_STYLE = {
-  background: 'var(--color-bg-card-elev)',
-  border: '1px solid var(--glass-border)',
-  borderRadius: 12,
-  backdropFilter: 'var(--glass-blur)',
-  boxShadow: 'var(--shadow-lg)',
-}
 import { S } from '../i18n/strings'
-import { formatDate } from '../lib/format'
+import { formatDate, formatNumber, formatTime, rangeStart } from '../lib/format'
+import type { TimeRange } from '../lib/format'
 import { api } from '../services/api'
-import type { SecurityEvent } from '../services/api'
+import type { SecurityEvent, Severity } from '../services/api'
 import {
+  AiInsightCard,
   Card,
   CardSkeleton,
   DataTable,
   EmptyState,
   ErrorState,
+  KpiCard,
   SeverityBadge,
+  TimeRangePicker,
 } from '../components/ui'
 import type { Column } from '../components/ui'
 import styles from '../styles/app.module.css'
@@ -39,13 +41,47 @@ const EVENT_TYPES = [
   'sudo_command',
   'session_opened',
 ]
-const SEVERITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+const SEVERITIES: Severity[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+const SEVERITY_COLORS: Record<Severity, string> = {
+  LOW: 'var(--sev-low)',
+  MEDIUM: 'var(--sev-medium)',
+  HIGH: 'var(--sev-high)',
+  CRITICAL: 'var(--sev-critical)',
+}
+const HOURS_BY_RANGE: Record<TimeRange, number> = {
+  '1h': 1,
+  '6h': 6,
+  '24h': 24,
+  '7d': 168,
+}
+const BUCKET_MS: Record<TimeRange, number> = {
+  '1h': 5 * 60 * 1000,
+  '6h': 30 * 60 * 1000,
+  '24h': 60 * 60 * 1000,
+  '7d': 6 * 60 * 60 * 1000,
+}
+
+const GLASS_TOOLTIP_STYLE = {
+  background: 'var(--color-bg-card-elev)',
+  border: '1px solid var(--glass-border)',
+  borderRadius: 12,
+  backdropFilter: 'var(--glass-blur)',
+  boxShadow: 'var(--shadow-lg)',
+}
+
+// Длинные IPv6-адреса не помещаются на оси — сокращаем середину.
+const shortIp = (ip: string) =>
+  ip.length > 15 ? `${ip.slice(0, 6)}…${ip.slice(-4)}` : ip
 
 export function EventsPage() {
+  const [range, setRange] = useState<TimeRange>('24h')
   const [eventType, setEventType] = useState('')
   const [severity, setSeverity] = useState('')
   const [sourceIp, setSourceIp] = useState('')
   const [host, setHost] = useState('')
+
+  const hours = HOURS_BY_RANGE[range]
+  const startMs = useMemo(() => rangeStart(range).getTime(), [range])
 
   const eventsQ = useQuery({
     queryKey: ['security-events', eventType, severity, sourceIp],
@@ -62,10 +98,22 @@ export function EventsPage() {
   const filtered = useMemo(
     () =>
       (eventsQ.data ?? []).filter(
-        (e) => !host || e.host.toLowerCase().includes(host.toLowerCase()),
+        (e) =>
+          (!host || e.host.toLowerCase().includes(host.toLowerCase())) &&
+          new Date(e.timestamp).getTime() >= startMs,
       ),
-    [eventsQ.data, host],
+    [eventsQ.data, host, startMs],
   )
+
+  const typeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const e of filtered) {
+      counts.set(e.event_type, (counts.get(e.event_type) ?? 0) + 1)
+    }
+    return [...counts.entries()]
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value)
+  }, [filtered])
 
   const topIps = useMemo(() => {
     const counts = new Map<string, number>()
@@ -76,8 +124,41 @@ export function EventsPage() {
     return [...counts.entries()]
       .map(([ip, value]) => ({ ip, value }))
       .sort((a, b) => b.value - a.value)
-      .slice(0, 5)
+      .slice(0, 6)
   }, [filtered])
+
+  const timeline = useMemo(() => {
+    const bucketMs = BUCKET_MS[range]
+    const counts = new Map<number, number>()
+    for (const e of filtered) {
+      const t = new Date(e.timestamp).getTime()
+      const bucket = Math.floor(t / bucketMs) * bucketMs
+      counts.set(bucket, (counts.get(bucket) ?? 0) + 1)
+    }
+    return [...counts.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([bucket, value]) => ({ time: new Date(bucket).toISOString(), value }))
+  }, [filtered, range])
+
+  const bySeverity = useMemo(
+    () =>
+      SEVERITIES.map((sev) => ({
+        name: sev,
+        value: filtered.filter((e) => e.severity === sev).length,
+      })),
+    [filtered],
+  )
+
+  const total = filtered.length
+  const uniqueIps = useMemo(
+    () => new Set(filtered.map((e) => e.source_ip).filter(Boolean)).size,
+    [filtered],
+  )
+  const highCritical = useMemo(
+    () => filtered.filter((e) => e.severity === 'HIGH' || e.severity === 'CRITICAL').length,
+    [filtered],
+  )
+  const topType = typeCounts[0]
 
   const columns: Column<SecurityEvent>[] = [
     { key: 'id', header: S.colId, render: (e) => <span className={styles.mono}>#{e.id}</span>, sortValue: (e) => e.id },
@@ -93,6 +174,7 @@ export function EventsPage() {
     <div className={styles.stack}>
       <div className={styles.pageHeader}>
         <h1 className={styles.pageTitle}>{S.pageEvents}</h1>
+        <TimeRangePicker value={range} onChange={setRange} />
       </div>
 
       <div className={styles.filterBar}>
@@ -132,30 +214,217 @@ export function EventsPage() {
       {eventsQ.isError && <ErrorState onRetry={() => void eventsQ.refetch()} />}
 
       {!eventsQ.isLoading && !eventsQ.isError && (
-        <div className={`${styles.grid2} ${styles.animateIn}`}>
-          <Card title={S.topSourceIps}>
-            {topIps.length === 0 ? (
-              <EmptyState title={S.emptyEvents} />
-            ) : (
-              <div className={styles.chartWrap}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={topIps} layout="vertical" margin={{ left: 20, right: 20 }}>
-                    <defs>
-                      <linearGradient id="grad-bar-events-page" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stopColor="var(--sev-high)" stopOpacity={0.6} />
-                        <stop offset="100%" stopColor="var(--sev-high)" stopOpacity={1} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
-                    <XAxis type="number" stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }} />
-                    <YAxis type="category" dataKey="ip" width={110} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }} />
-                    <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
-                    <Bar dataKey="value" fill="url(#grad-bar-events-page)" radius={[0, 6, 6, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+        <>
+          <div className={styles.kpiGrid}>
+            {[
+              <KpiCard
+                key="total"
+                label={S.eventsTotal}
+                value={formatNumber(total, 0)}
+                accent="var(--color-accent)"
+              />,
+              <KpiCard
+                key="ips"
+                label={S.eventsUniqueIps}
+                value={formatNumber(uniqueIps, 0)}
+                accent="var(--color-network)"
+              />,
+              <KpiCard
+                key="high"
+                label={S.eventsHighCritical}
+                value={formatNumber(highCritical, 0)}
+                accent="var(--sev-high)"
+              />,
+              <KpiCard
+                key="top"
+                label={S.eventsTopType}
+                value={topType ? formatNumber(topType.value, 0) : '—'}
+                hint={topType?.name}
+                accent="var(--color-memory)"
+              />,
+            ].map((card, i) => (
+              <div
+                key={i}
+                className={`${styles.kpiCell} ${styles.animateIn}`}
+                style={{ animationDelay: `${i * 80}ms` }}
+              >
+                {card}
               </div>
-            )}
-          </Card>
+            ))}
+          </div>
+
+          <AiInsightCard
+            scope="events"
+            hours={hours}
+            title={S.aiEventsTitle}
+            hint={S.aiEventsHint}
+          />
+
+          <div className={`${styles.grid2} ${styles.animateIn}`}>
+            <Card title={S.eventsByTypeTitle}>
+              {typeCounts.length === 0 ? (
+                <EmptyState title={S.emptyEvents} />
+              ) : (
+                <div className={styles.chartWrap}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={typeCounts}
+                      layout="vertical"
+                      margin={{ left: 8, right: 20, top: 4, bottom: 4 }}
+                    >
+                      <defs>
+                        <linearGradient id="grad-bar-types" x1="0" y1="0" x2="1" y2="0">
+                          <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.55} />
+                          <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={1} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                      <XAxis type="number" allowDecimals={false} stroke="var(--color-border)" tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }} />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={140}
+                        stroke="var(--color-border)"
+                        tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }}
+                      />
+                      <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} cursor={{ fill: 'var(--color-accent-soft)' }} />
+                      <Bar dataKey="value" fill="url(#grad-bar-types)" radius={[0, 6, 6, 0]} maxBarSize={28} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
+
+            <Card title={S.topSourceIps}>
+              {topIps.length === 0 ? (
+                <EmptyState title={S.emptyEvents} />
+              ) : (
+                <div className={styles.chartWrap}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={topIps} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
+                      <defs>
+                        <linearGradient id="grad-bar-ips-events" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="var(--sev-high)" stopOpacity={1} />
+                          <stop offset="100%" stopColor="var(--sev-high)" stopOpacity={0.45} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="var(--color-border)"
+                        opacity={0.4}
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="ip"
+                        interval={0}
+                        tickFormatter={(v) => shortIp(String(v))}
+                        tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }}
+                        angle={-18}
+                        textAnchor="end"
+                        height={54}
+                        stroke="var(--color-border)"
+                      />
+                      <YAxis
+                        width={36}
+                        allowDecimals={false}
+                        stroke="var(--color-border)"
+                        tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }}
+                      />
+                      <Tooltip
+                        contentStyle={GLASS_TOOLTIP_STYLE}
+                        cursor={{ fill: 'var(--color-accent-soft)' }}
+                      />
+                      <Bar
+                        dataKey="value"
+                        fill="url(#grad-bar-ips-events)"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={56}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
+          </div>
+
+          <div className={styles.grid2}>
+            <Card title={S.eventsOverTime}>
+              {timeline.length === 0 ? (
+                <EmptyState title={S.emptyEvents} />
+              ) : (
+                <div className={styles.chartWrap}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={timeline}>
+                      <defs>
+                        <linearGradient id="grad-area-events-time" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.4} />
+                          <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" opacity={0.4} />
+                      <XAxis
+                        dataKey="time"
+                        tickFormatter={(v) => formatTime(String(v))}
+                        stroke="var(--color-border)"
+                        tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }}
+                        minTickGap={30}
+                      />
+                      <YAxis
+                        width={36}
+                        allowDecimals={false}
+                        stroke="var(--color-border)"
+                        tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }}
+                      />
+                      <Tooltip
+                        labelFormatter={(v) => formatDate(String(v))}
+                        contentStyle={GLASS_TOOLTIP_STYLE}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="value"
+                        name={S.pageEvents}
+                        stroke="var(--color-accent)"
+                        strokeWidth={2.5}
+                        fill="url(#grad-area-events-time)"
+                        dot={false}
+                        activeDot={{ r: 5, strokeWidth: 2, stroke: 'var(--color-bg-card)' }}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
+
+            <Card title={S.eventsBySeverityTitle}>
+              {total === 0 ? (
+                <EmptyState title={S.emptyEvents} />
+              ) : (
+                <div className={styles.chartWrap}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={bySeverity}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={58}
+                        outerRadius={92}
+                        paddingAngle={2}
+                      >
+                        {bySeverity.map((d) => (
+                          <Cell
+                            key={d.name}
+                            fill={SEVERITY_COLORS[d.name]}
+                            opacity={d.value > 0 ? 1 : 0.18}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip contentStyle={GLASS_TOOLTIP_STYLE} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
+          </div>
 
           <Card title={S.pageEvents}>
             {filtered.length === 0 ? (
@@ -170,7 +439,7 @@ export function EventsPage() {
               />
             )}
           </Card>
-        </div>
+        </>
       )}
     </div>
   )

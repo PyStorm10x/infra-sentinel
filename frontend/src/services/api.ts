@@ -159,6 +159,29 @@ export const askDocs = async (
   return resp.data
 }
 
+export type AiScope = 'overview' | 'metrics' | 'events'
+
+export interface AiSituationResponse {
+  answer: string
+  scope: AiScope
+  hours: number
+  model: string
+  generated_at: string
+  sources: string[]
+  stats: Record<string, unknown>
+}
+
+/** AI-сводка по данным мониторинга: LLM вызывается только по нажатию кнопки. */
+export const askAiSituation = async (params: {
+  scope: AiScope
+  hours: number
+}): Promise<AiSituationResponse> => {
+  const resp = await api.post<AiSituationResponse>('/ai/situation', params, {
+    timeout: 60000,
+  })
+  return resp.data
+}
+
 export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
 export const DEMO_API_KEY = import.meta.env.VITE_DEMO_API_KEY ?? ''
 

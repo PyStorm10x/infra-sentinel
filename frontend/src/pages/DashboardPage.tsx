@@ -25,6 +25,7 @@ import { api, fetchMetricsAggregate, isDemoMode } from '../services/api'
 import type { AggregatePoint, Anomaly, Incident, Metric, SecurityEvent, Severity } from '../services/api'
 import { useIncidentStream } from '../hooks/useIncidentStream'
 import {
+  AiInsightCard,
   ApiKeyGate,
   Card,
   CardSkeleton,
@@ -638,6 +639,13 @@ export function DashboardPage() {
           </div>
         ))}
       </div>
+
+      <AiInsightCard
+        scope="overview"
+        hours={hours}
+        title={S.aiOverviewTitle}
+        hint={S.aiOverviewHint}
+      />
 
       <div className={styles.grid2}>
         <Card title={S.chartCpu}>

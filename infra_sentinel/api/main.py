@@ -25,6 +25,7 @@ from fastapi import FastAPI, Request
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from infra_sentinel.api.routers import (
+    ai,
     anomalies,
     docs,
     incidents,
@@ -103,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(status.router, prefix="/api/v1", tags=["status"])
     app.include_router(settings_router.router, prefix="/api/v1", tags=["settings"])
     app.include_router(docs.router, prefix="/api/v1", tags=["docs"])
+    app.include_router(ai.router, prefix="/api/v1", tags=["ai"])
 
     # Метрики Prometheus. Instrumentator сам считает время ответа, количество
     # запросов и ошибки по каждому эндпоинту — вручную это делать не нужно.

@@ -567,6 +567,40 @@ export const S = {
   aboutFooterCommit: 'Commit',
   aboutFooterBuild: 'Сборка',
 
+  // ─── AI-сводка ситуации (по запросу) ───
+  aiOverviewTitle: 'AI-сводка ситуации',
+  aiOverviewHint:
+    'GigaChat проанализирует инциденты, события, аномалии и метрики за выбранный период. Запрос к LLM — только по нажатию.',
+  aiMetricsTitle: 'AI-анализ метрик',
+  aiMetricsHint:
+    'GigaChat оценит динамику метрик и найденные аномалии за выбранный период и предложит следующие шаги.',
+  aiEventsTitle: 'AI-разбор событий',
+  aiEventsHint:
+    'GigaChat разберёт типы событий, активные Source IP и связанные инциденты за период.',
+  aiAsk: 'Спросить AI',
+  aiRefresh: 'Обновить анализ',
+  aiThinking: 'Анализирую данные…',
+  aiIdleHint:
+    'Нажмите кнопку — AI изучит данные за период и даст краткую сводку с рекомендациями. Токены расходуются только по запросу.',
+  aiError: 'AI-анализ недоступен: проверьте настройки GigaChat или попробуйте позже.',
+  aiGenerated: 'Сформировано',
+  aiSources: 'Источники',
+  aiPeriod: 'Период',
+  aiHours: 'ч',
+
+  // ─── Metrics / Events: сводки и графики ───
+  metricsLatest: 'Последнее значение',
+  metricsAvgShort: 'среднее',
+  metricsMaxShort: 'максимум',
+  metricsTableTitle: 'Последние значения метрик',
+  eventsTotal: 'Событий за период',
+  eventsUniqueIps: 'Уникальных Source IP',
+  eventsHighCritical: 'HIGH / CRITICAL',
+  eventsTopType: 'Частый тип',
+  eventsByTypeTitle: 'События по типам',
+  eventsOverTime: 'События по времени',
+  eventsBySeverityTitle: 'События по критичности',
+
   // ─── Dashboard: тренды и аннотации ───
   kpiLoadLabel: 'Загрузка CPU',
   kpiLoadHint: '{load} из {cores} ядер',

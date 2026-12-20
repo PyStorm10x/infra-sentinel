@@ -1139,6 +1139,107 @@
   }
 }
 
+/* ─── AI-сводка ситуации (по запросу) ─── */
+.aiCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.aiHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.aiHeaderText {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 220px;
+}
+.aiBadge {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-accent-soft);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.aiHint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+.aiIdle {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background: var(--bg-elev-2);
+}
+.aiLoading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 10px 12px;
+}
+.aiSpinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: ai-spin 0.8s linear infinite;
+}
+@keyframes ai-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.aiError {
+  font-size: 13px;
+  color: var(--fail);
+  background: var(--fail-soft);
+  border: 1px solid var(--fail);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.aiResult {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-left: 3px solid var(--color-accent);
+  background: var(--bg-elev-2);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+.aiAnswer {
+  white-space: pre-wrap;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--color-text);
+}
+.aiMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text-dim);
+}
+
 /* ─── About: hero ─── */
 .aboutHero {
   display: flex;

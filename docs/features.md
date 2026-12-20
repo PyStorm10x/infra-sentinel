@@ -119,3 +119,13 @@ Hero, две колонки (стек + возможности), карточк�
   `severity`, `incident_type`, `status`.
 - **Grafana** — за Traefik по пути `/grafana/`, datasources Prometheus и Loki
   провижинятся автоматически.
+
+## 16. AI-сводка ситуации (по запросу)
+
+Карточка «Спросить AI» на Dashboard (`scope=overview`), Metrics
+(`scope=metrics`) и Events (`scope=events`): `POST /api/v1/ai/situation`
+собирает агрегаты из БД (инциденты, события, аномалии, ключевые метрики),
+подкладывает 2 фрагмента `project_docs` (RAG) и просит GigaChat-2 дать
+краткую сводку с рекомендациями. Токены расходуются только по нажатию кнопки;
+ответы кэшируются в памяти API на 120 секунд, в промпт идут только агрегаты,
+`max_tokens=500`.

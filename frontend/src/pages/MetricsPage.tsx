@@ -16,11 +16,13 @@ import type { TimeRange } from '../lib/format'
 import { api, fetchMetricsAggregate } from '../services/api'
 import type { Metric } from '../services/api'
 import {
+  AiInsightCard,
   Card,
   CardSkeleton,
   DataTable,
   EmptyState,
   ErrorState,
+  KpiCard,
   TimeRangePicker,
 } from '../components/ui'
 import type { Column } from '../components/ui'
@@ -61,6 +63,23 @@ const GLASS_TOOLTIP_STYLE = {
   borderRadius: 12,
   backdropFilter: 'var(--glass-blur)',
   boxShadow: 'var(--shadow-lg)',
+}
+
+// Сетевые метрики могут быть в миллионах байт — сокращаем до КБ/МБ/ГБ,
+// чтобы значение помещалось в KPI-карточку.
+const formatMetricValue = (metric: string, value: number | null): string => {
+  if (value === null) return '—'
+  if (metric.startsWith('network.') && Math.abs(value) >= 1024) {
+    const units = ['КБ', 'МБ', 'ГБ', 'ТБ']
+    let v = value
+    let idx = -1
+    do {
+      v /= 1024
+      idx += 1
+    } while (Math.abs(v) >= 1024 && idx < units.length - 1)
+    return `${formatNumber(v)} ${units[idx]}`
+  }
+  return formatNumber(value)
 }
 
 export function MetricsPage() {
@@ -140,6 +159,25 @@ export function MetricsPage() {
       .slice(0, 50)
   }, [seriesQ.data])
 
+  const metricKpis = useMemo(() => {
+    const agg = aggQ.data ?? []
+    const rows = seriesQ.data ?? []
+    return metrics.map((metric) => {
+      const values = agg
+        .filter((g) => g.metric === metric)
+        .flatMap((g) => g.points)
+        .map((p) => p.value)
+      const avg = values.length ? values.reduce((a, b) => a + b, 0) / values.length : null
+      const max = values.length ? Math.max(...values) : null
+      const latest = rows
+        .flatMap((g) =>
+          g.rows.filter((r) => r.metric_name === metric && hosts.includes(r.host)),
+        )
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())[0]
+      return { metric, latest: latest?.value ?? null, avg, max }
+    })
+  }, [aggQ.data, seriesQ.data, metrics, hosts])
+
   const columns: Column<Metric>[] = [
     { key: 'time', header: S.colTime, render: (m) => formatDate(m.timestamp), sortValue: (m) => m.timestamp },
     { key: 'host', header: S.colHost, render: (m) => m.host, sortValue: (m) => m.host },
@@ -199,6 +237,34 @@ export function MetricsPage() {
 
       {!seriesQ.isLoading && !seriesQ.isError && !aggQ.isLoading && !aggQ.isError && (
         <>
+          <div className={styles.kpiGrid}>
+            {metricKpis.map((k, i) => (
+              <div
+                key={k.metric}
+                className={`${styles.kpiCell} ${styles.animateIn}`}
+                style={{ animationDelay: `${i * 70}ms` }}
+              >
+                <KpiCard
+                  label={k.metric}
+                  value={formatMetricValue(k.metric, k.latest)}
+                  accent={COLORS[i % COLORS.length]}
+                  hint={
+                    k.avg === null
+                      ? undefined
+                      : `${S.metricsAvgShort} ${formatMetricValue(k.metric, k.avg)} · ${S.metricsMaxShort} ${formatMetricValue(k.metric, k.max)}`
+                  }
+                />
+              </div>
+            ))}
+          </div>
+
+          <AiInsightCard
+            scope="metrics"
+            hours={hours}
+            title={S.aiMetricsTitle}
+            hint={S.aiMetricsHint}
+          />
+
           <Card title={S.pageMetrics}>
             {chartData.length === 0 ? (
               <EmptyState title={S.emptyRange} />
@@ -255,7 +321,7 @@ export function MetricsPage() {
             )}
           </Card>
 
-          <Card>
+          <Card title={S.metricsTableTitle}>
             {latestRows.length === 0 ? (
               <EmptyState title={S.noMetrics} />
             ) : (
