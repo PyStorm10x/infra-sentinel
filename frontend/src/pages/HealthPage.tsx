@@ -230,9 +230,6 @@ function EmbedderCard({
           {S.embedderSwitchToLocal}
         </button>
       </div>
-      <div className={styles.dim} style={{ marginTop: 8, fontSize: 12 }}>
-        {S.embedderReindexHint}
-      </div>
     </div>
   )
 }

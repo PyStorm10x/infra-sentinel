@@ -1,19 +1,32 @@
 """Индексация документации проекта в ChromaDB для LLM-чата.
 
-Идемпотентно: если коллекция project_docs содержит ожидаемое число чанков,
-переиндексация пропускается (паттерн reindex_chroma).
+Идемпотентно: если коллекция project_docs содержит ожидаемое число чанков
+И проиндексирована той же моделью эмбеддингов, переиндексация пропускается
+(паттерн reindex_chroma). Идентификатор модели/провайдера хранится в
+метаданных коллекции: при смене провайдера или модели коллекция
+пересоздаётся автоматически, чтобы векторы не смешивались из разных
+векторных пространств (даже при совпадающей размерности 1024).
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from pathlib import Path
+
+from infra_sentinel.analyzer.embedder import (
+    EMBEDDER_META_KEY,
+    collection_embedder_id,
+    embedder_identities,
+    embedder_identity,
+)
 
 logger = logging.getLogger("infra-sentinel.docs-index")
 
 DOCS_DIR = Path("docs")  # относительно WORKDIR /app в контейнере
 CHUNK_SIZE = 900  # символов на чанк: ~2-3 абзаца, помещается в контекст
 CHUNK_OVERLAP = 100
+COLLECTION_NAME = "project_docs"
 
 
 def chunk_markdown(text: str) -> list[str]:
@@ -57,8 +70,23 @@ def collect_doc_chunks(docs_dir: Path = DOCS_DIR) -> list[tuple[str, str, str]]:
     return items
 
 
-async def index_docs(embedder, chroma_host: str, chroma_port: int) -> None:
-    """Индексировать docs в коллекцию project_docs (идемпотентно)."""
+async def index_docs(
+    embedder,
+    chroma_host: str,
+    chroma_port: int,
+    force: bool = False,
+) -> None:
+    """Индексировать docs в коллекцию project_docs (идемпотентно).
+
+    Коллекция считается актуальной, если совпадает число чанков и
+    сохранённый в метаданных идентификатор эмбеддера входит в набор
+    возможных для текущего embedder'а (для fallback-цепочки — любой из
+    её провайдеров). После индексации в метаданные пишется фактический
+    провайдер, отдавший векторы (``embedder.last_identity``).
+
+    force=True переиндексирует коллекцию безусловно (используется, когда
+    обнаружено несовпадение фактического провайдера с метаданными).
+    """
     import chromadb
 
     items = collect_doc_chunks()
@@ -68,18 +96,41 @@ async def index_docs(embedder, chroma_host: str, chroma_port: int) -> None:
 
     client = chromadb.HttpClient(host=chroma_host, port=chroma_port)
     try:
-        collection = client.get_collection("project_docs")
-        if collection.count() == len(items):
-            logger.info("Docs index up to date: %d chunks", collection.count())
-            return
-        client.delete_collection("project_docs")
+        collection = client.get_collection(COLLECTION_NAME)
     except Exception:
-        pass  # коллекции нет — создадим ниже
+        collection = None  # коллекции нет — создадим ниже
 
-    collection = client.get_or_create_collection("project_docs")
+    if collection is not None and not force:
+        stored_id = collection_embedder_id(collection)
+        acceptable = embedder_identities(embedder)
+        if collection.count() == len(items) and stored_id in acceptable:
+            logger.info(
+                "Docs index up to date: %d chunks (embedder=%s)",
+                collection.count(),
+                stored_id,
+            )
+            return
+        logger.info(
+            "Docs index stale: chunks=%d (expected %d), embedder=%s (allowed=%s), reindexing",
+            collection.count(),
+            len(items),
+            stored_id,
+            sorted(acceptable),
+        )
+
     ids = [it[0] for it in items]
     documents = [it[1] for it in items]
     metadatas = [{"source": it[2]} for it in items]
     embeddings = await embedder.embed(documents)
+    embedder_id = embedder_identity(embedder)
+
+    if collection is not None:
+        with contextlib.suppress(Exception):
+            client.delete_collection(COLLECTION_NAME)
+
+    collection = client.get_or_create_collection(
+        COLLECTION_NAME,
+        metadata={EMBEDDER_META_KEY: embedder_id},
+    )
     collection.add(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
-    logger.info("Docs indexed: %d chunks from docs/", len(items))
+    logger.info("Docs indexed: %d chunks from docs/ (embedder=%s)", len(items), embedder_id)

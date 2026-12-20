@@ -10,8 +10,14 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from infra_sentinel.api.docs_index import (
+    collection_embedder_id,
+    embedder_identity,
+    index_docs,
+)
 
 logger = logging.getLogger("infra-sentinel.docs-chat")
 
@@ -37,7 +43,11 @@ class AskResponse(BaseModel):
     response_model=AskResponse,
     summary="Задать вопрос о проекте (RAG по документации)",
 )
-async def ask_about_project(data: AskRequest, request: Request) -> AskResponse:
+async def ask_about_project(
+    data: AskRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> AskResponse:
     settings = request.app.state.settings
     embedder = request.app.state.embedder
 
@@ -49,27 +59,46 @@ async def ask_about_project(data: AskRequest, request: Request) -> AskResponse:
         raise HTTPException(status_code=503, detail="Эмбеддинги недоступны") from None
 
     # 2. Поиск по документации (блокирующий вызов — в поток)
-    def _search() -> list[dict]:
+    def _search() -> tuple[list[dict], str | None]:
         import chromadb
 
         client = chromadb.HttpClient(host=settings.chroma.host, port=settings.chroma.port)
         try:
             collection = client.get_collection("project_docs")
         except Exception:
-            return []
+            return [], None
+        stored_id = collection_embedder_id(collection)
         res = collection.query(query_embeddings=[query_embedding], n_results=4)
         docs = res.get("documents", [[]])[0]
         metas = res.get("metadatas", [[]])[0]
         return [
             {"text": d, "source": m.get("source", "?")} for d, m in zip(docs, metas, strict=False)
-        ]
+        ], stored_id
 
-    hits = await asyncio.to_thread(_search)
+    hits, stored_id = await asyncio.to_thread(_search)
     logger.info("Docs ask: %d chunks found for question %r", len(hits), data.question[:80])
     if not hits:
         return AskResponse(
             answer="База документации ещё не проиндексирована. Повторите попытку через минуту.",
             sources=[],
+        )
+
+    # Коллекция могла быть построена другим фактическим провайдером (например,
+    # локальным fallback, пока GigaChat был недоступен, а затем восстановился).
+    # Векторы разных пространств смешивать нельзя — переиндексируем в фоне.
+    actual_id = embedder_identity(embedder)
+    if stored_id != actual_id:
+        logger.info(
+            "Docs collection embedder mismatch: stored=%s actual=%s, scheduling reindex",
+            stored_id,
+            actual_id,
+        )
+        background_tasks.add_task(
+            index_docs,
+            embedder,
+            settings.chroma.host,
+            settings.chroma.port,
+            True,
         )
 
     # 3. Контекст → GigaChat

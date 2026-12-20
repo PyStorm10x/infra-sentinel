@@ -6,13 +6,25 @@
 Автоматически: вызывается из lifespan API при каждом старте контейнера.
 
 Идемпотентность:
-- Коллекция mitre_techniques: пересоздаётся только если пуста ИЛИ если
-  размерность эмбеддингов не совпадает с текущей моделью.
-- Коллекция incidents: пересоздаётся только если количество записей в БД
-  не совпадает с количеством документов в коллекции.
+- Коллекция mitre_techniques: пересоздаётся только если пуста, если
+  количество документов не совпадает с MITRE_TECHNIQUES, ИЛИ если
+  идентификатор эмбеддера в метаданных коллекции не входит в набор
+  возможных провайдеров текущего embedder'а (смена модели/провайдера).
+- Коллекция incidents: досинхронизируется инкрементально — добавляются
+  только новые инциденты, удаляются только удалённые из БД. Полная
+  переиндексация (батчами) выполняется только при force, отсутствии
+  коллекции или смене эмбеддера.
+
+В метаданные коллекций записывается фактический провайдер, отдавший
+векторы (``embedder.last_identity``), — чтобы векторы из разных векторных
+пространств не смешивались.
+
+Индексация инцидентов идёт батчами (``INCIDENT_BATCH_SIZE``): за один
+проход берутся, эмбеддятся и добавляются только пачки документов, поэтому
+рост БД не приводит к огромным спискам в памяти и таймаутам API.
 
 Это значит, что при обычном рестарте API переиндексация занимает ~100 мс
-(только проверка счётчиков), а не минуты.
+(только проверка счётчиков, метаданных и списка id), а не минуты.
 """
 
 from __future__ import annotations
@@ -25,6 +37,12 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from infra_sentinel.analyzer.embedder import (
+    EMBEDDER_META_KEY,
+    collection_embedder_id,
+    embedder_identities,
+    embedder_identity,
+)
 from infra_sentinel.analyzer.llm_agent import MITRE_TECHNIQUES
 from infra_sentinel.core.models import Incident
 
@@ -35,6 +53,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger("infra-sentinel.reindex_chroma")
 
 COLLECTION_NAMES = ("mitre_techniques", "incidents")
+
+# Размер пачки при индексации инцидентов: за один проход из БД берётся,
+# эмбеддится и добавляется в ChromaDB не более этого числа документов.
+INCIDENT_BATCH_SIZE = 100
 
 
 class DimensionMismatchError(RuntimeError):
@@ -82,13 +104,6 @@ def _get_collection_count(client, collection_name: str) -> int:
         return 0
 
 
-def _get_embedding_dimension(embeddings: list[list[float]]) -> int:
-    """Определить размерность эмбеддингов по первому вектору."""
-    if embeddings and len(embeddings) > 0:
-        return len(embeddings[0])
-    return 0
-
-
 async def reindex_mitre_techniques(
     client,
     embedder: BaseEmbedder,
@@ -102,18 +117,28 @@ async def reindex_mitre_techniques(
     collection_name = "mitre_techniques"
     expected_count = len(MITRE_TECHNIQUES)
 
+    # Получаем существующую коллекцию (если есть) — нужны счётчик и метаданные
+    try:
+        collection = client.get_collection(collection_name)
+    except Exception:
+        collection = None
+    current_count = collection.count() if collection is not None else 0
+
     # Проверяем, нужно ли переиндексировать
-    current_count = _get_collection_count(client, collection_name)
-    if not force and current_count == expected_count:
-        # Дополнительно проверяем размерность: если модель сменилась
-        # (например, с GigaChat 1024 на e5-large 1024 — совпадает, но
-        # если бы сменилась на модель с другой размерностью — нужно
-        # пересоздать).
+    if not force and collection is not None and current_count == expected_count:
+        stored_id = collection_embedder_id(collection)
+        if stored_id in embedder_identities(embedder):
+            logger.info(
+                "MITRE techniques collection already has %d documents (embedder=%s), skipping",
+                current_count,
+                stored_id,
+            )
+            return False
         logger.info(
-            "MITRE techniques collection already has %d documents, skipping",
-            current_count,
+            "MITRE techniques embedder changed: stored=%s, allowed=%s, reindexing",
+            stored_id,
+            sorted(embedder_identities(embedder)),
         )
-        return False
 
     logger.info(
         "Reindexing MITRE techniques: current=%d, expected=%d",
@@ -121,16 +146,21 @@ async def reindex_mitre_techniques(
         expected_count,
     )
 
-    # Удаляем старую коллекцию (если есть)
-    with contextlib.suppress(Exception):
-        client.delete_collection(collection_name)
-
-    # Создаём новую
-    collection = client.get_or_create_collection(collection_name)
-
     # Генерируем эмбеддинги
     documents = [t["description"] for t in MITRE_TECHNIQUES]
     embeddings = await embedder.embed(documents)
+    embedder_id = embedder_identity(embedder)
+
+    # Удаляем старую коллекцию (если есть)
+    if collection is not None:
+        with contextlib.suppress(Exception):
+            client.delete_collection(collection_name)
+
+    # Создаём новую с метаданными фактического эмбеддера
+    collection = client.get_or_create_collection(
+        collection_name,
+        metadata={EMBEDDER_META_KEY: embedder_id},
+    )
 
     # Добавляем в коллекцию
     collection.add(
@@ -147,63 +177,34 @@ async def reindex_mitre_techniques(
         embeddings=embeddings,
     )
 
-    logger.info("MITRE techniques reindexed: %d documents", expected_count)
+    logger.info(
+        "MITRE techniques reindexed: %d documents (embedder=%s)",
+        expected_count,
+        embedder_id,
+    )
     return True
 
 
-async def reindex_incidents(
-    client,
-    embedder: BaseEmbedder,
-    session_factory,
-    force: bool = False,
-) -> bool:
-    """Переиндексировать инциденты из БД.
-
-    Returns:
-        True если коллекция была пересоздана, False если уже актуальна.
-    """
-    collection_name = "incidents"
-
-    # Считаем инциденты в БД
+async def _fetch_incident_ids(session_factory) -> list[int]:
+    """Список id всех инцидентов в БД (по возрастанию)."""
     async with session_factory() as session:
-        result = await session.execute(select(Incident.id))
-        db_ids = [row[0] for row in result]
-    db_count = len(db_ids)
+        result = await session.execute(select(Incident.id).order_by(Incident.id.asc()))
+        return [int(row[0]) for row in result]
 
-    if db_count == 0:
-        logger.info("No incidents in database, skipping reindex")
-        return False
 
-    # Проверяем коллекцию
-    current_count = _get_collection_count(client, collection_name)
-    if not force and current_count == db_count:
-        logger.info(
-            "Incidents collection already has %d documents, skipping",
-            current_count,
-        )
-        return False
-
-    logger.info(
-        "Reindexing incidents: current=%d, expected=%d",
-        current_count,
-        db_count,
-    )
-
-    # Удаляем старую коллекцию
-    with contextlib.suppress(Exception):
-        client.delete_collection(collection_name)
-
-    # Создаём новую
-    collection = client.get_or_create_collection(collection_name)
-
-    # Загружаем инциденты из БД
+async def _load_incidents(session_factory, ids: list[int]) -> list[Incident]:
+    """Загрузить инциденты из БД по списку id."""
+    if not ids:
+        return []
     async with session_factory() as session:
         result = await session.execute(
-            select(Incident).where(Incident.id.in_(db_ids)).order_by(Incident.id.asc())
+            select(Incident).where(Incident.id.in_(ids)).order_by(Incident.id.asc())
         )
-        incidents = result.scalars().all()
+        return list(result.scalars().all())
 
-    # Формируем документы
+
+def _build_incident_payload(incidents: list[Incident]):
+    """Сформировать списки (documents, metadatas, ids) для коллекции."""
     documents = []
     metadatas = []
     ids = []
@@ -221,19 +222,218 @@ async def reindex_incidents(
             }
         )
         ids.append(str(inc.id))
+    return documents, metadatas, ids
 
-    # Генерируем эмбеддинги (батчем, если модель поддерживает)
-    embeddings = await embedder.embed(documents)
 
-    # Добавляем в коллекцию
-    collection.add(
-        ids=ids,
-        documents=documents,
-        metadatas=metadatas,
-        embeddings=embeddings,
+def _collection_ids(collection) -> set[str] | None:
+    """Множество id документов коллекции; None если получить их не удалось."""
+    try:
+        res = collection.get(include=[])
+    except Exception:
+        return None
+    ids = res.get("ids") if isinstance(res, dict) else getattr(res, "ids", None)
+    if ids is None:
+        return None
+    return {str(i) for i in ids}
+
+
+async def _add_incidents_batched(collection, embedder, session_factory, ids: list[int]) -> None:
+    """Индексировать инциденты батчами: выборка из БД → эмбеддинги → add."""
+    for start in range(0, len(ids), INCIDENT_BATCH_SIZE):
+        batch = ids[start : start + INCIDENT_BATCH_SIZE]
+        incidents = await _load_incidents(session_factory, batch)
+        if not incidents:
+            continue
+        documents, metadatas, out_ids = _build_incident_payload(incidents)
+        embeddings = await embedder.embed(documents)
+        collection.add(ids=out_ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+        logger.info("Incidents indexed: %d/%d", start + len(incidents), len(ids))
+
+
+async def _rebuild_incidents(
+    client,
+    embedder: BaseEmbedder,
+    session_factory,
+    db_ids: list[int],
+    embedder_id: str,
+    first=None,
+) -> bool:
+    """Полная переиндексация инцидентов батчами (коллекция пересоздаётся).
+
+    first: заранее подготовленная пачка (incidents, documents, metadatas,
+    ids, embeddings) — результат эмбеддинга первого батча, чтобы не
+    считать его векторы повторно. out_ids может быть произвольным
+    подмножеством db_ids (не обязательно первыми N id), поэтому остаток
+    вычисляется по множеству id, а не по срезу.
+    """
+    collection_name = "incidents"
+    with contextlib.suppress(Exception):
+        client.delete_collection(collection_name)
+    collection = client.get_or_create_collection(
+        collection_name,
+        metadata={EMBEDDER_META_KEY: embedder_id},
+    )
+    if first is not None:
+        _incidents, documents, metadatas, out_ids, embeddings = first
+        collection.add(ids=out_ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+        added = {str(i) for i in out_ids}
+        rest = [i for i in db_ids if str(i) not in added]
+    else:
+        rest = db_ids
+    await _add_incidents_batched(collection, embedder, session_factory, rest)
+    return True
+
+
+async def reindex_incidents(
+    client,
+    embedder: BaseEmbedder,
+    session_factory,
+    force: bool = False,
+) -> bool:
+    """Синхронизировать коллекцию инцидентов с БД.
+
+    Инкрементально (по умолчанию): добавляются только новые инциденты,
+    удаляются только удалённые из БД. Полная переиндексация батчами —
+    при force, отсутствии коллекции или смене эмбеддера.
+
+    Returns:
+        True если коллекция была изменена, False если уже актуальна.
+    """
+    collection_name = "incidents"
+
+    db_ids = await _fetch_incident_ids(session_factory)
+    db_count = len(db_ids)
+
+    # Проверяем коллекцию
+    try:
+        collection = client.get_collection(collection_name)
+    except Exception:
+        collection = None
+    current_count = collection.count() if collection is not None else 0
+    stored_id = collection_embedder_id(collection) if collection is not None else None
+
+    # БД пуста: чистим устаревшие векторы, чтобы поиск не находил удалённое
+    if db_count == 0:
+        if current_count > 0:
+            logger.info(
+                "No incidents in database, removing stale collection (%d docs)",
+                current_count,
+            )
+            with contextlib.suppress(Exception):
+                client.delete_collection(collection_name)
+        else:
+            logger.info("No incidents in database, skipping reindex")
+        return False
+
+    # Инкрементальная досинхронизация: коллекция совместима с эмбеддером
+    if not force and collection is not None and stored_id in embedder_identities(embedder):
+        ids_set = _collection_ids(collection)
+        if ids_set is None and current_count == db_count:
+            logger.info(
+                "Incidents collection already has %d documents (embedder=%s), skipping",
+                current_count,
+                stored_id,
+            )
+            return False
+
+        if ids_set is not None:
+            db_id_strs = {str(i) for i in db_ids}
+            to_delete = ids_set - db_id_strs
+            to_add = [i for i in db_ids if str(i) not in ids_set]
+
+            if not to_add and not to_delete:
+                logger.info(
+                    "Incidents collection up to date: %d documents (embedder=%s)",
+                    current_count,
+                    stored_id,
+                )
+                return False
+
+            logger.info(
+                "Incidents sync: current=%d, db=%d, to_add=%d, to_delete=%d",
+                current_count,
+                db_count,
+                len(to_add),
+                len(to_delete),
+            )
+
+            if to_delete:
+                with contextlib.suppress(Exception):
+                    collection.delete(ids=sorted(to_delete))
+
+            if not to_add:
+                return True
+
+            # Эмбеддим первый батч до пересоздания коллекции: узнаём фактического
+            # провайдера (например, GigaChat мог "ожить" после fallback).
+            first_ids = to_add[:INCIDENT_BATCH_SIZE]
+            first_incidents = await _load_incidents(session_factory, first_ids)
+            documents, metadatas, out_ids = _build_incident_payload(first_incidents)
+            embeddings = await embedder.embed(documents)
+            actual_id = embedder_identity(embedder)
+
+            if actual_id != stored_id:
+                logger.info(
+                    "Incidents embedder changed during sync: %s -> %s, full rebuild",
+                    stored_id,
+                    actual_id,
+                )
+                return await _rebuild_incidents(
+                    client,
+                    embedder,
+                    session_factory,
+                    db_ids,
+                    actual_id,
+                    first=(first_incidents, documents, metadatas, out_ids, embeddings),
+                )
+
+            collection.add(
+                ids=out_ids, documents=documents, metadatas=metadatas, embeddings=embeddings
+            )
+            await _add_incidents_batched(
+                collection, embedder, session_factory, to_add[INCIDENT_BATCH_SIZE:]
+            )
+            logger.info("Incidents sync completed: %d documents added", len(to_add))
+            return True
+
+        # Список id получить не удалось, а счётчики не сходятся — надёжнее
+        # пересоздать коллекцию целиком (полная переиндексация ниже).
+        logger.info("Cannot fetch collection ids, falling back to full reindex")
+
+    # Полная переиндексация: force, нет коллекции или сменился эмбеддер
+    if collection is not None and stored_id not in embedder_identities(embedder):
+        logger.info(
+            "Incidents embedder changed: stored=%s, allowed=%s, reindexing",
+            stored_id,
+            sorted(embedder_identities(embedder)),
+        )
+
+    logger.info(
+        "Reindexing incidents: current=%d, expected=%d",
+        current_count,
+        db_count,
     )
 
-    logger.info("Incidents reindexed: %d documents", db_count)
+    # Эмбеддим первый батч, чтобы узнать фактического провайдера до пересоздания
+    first_incidents = await _load_incidents(session_factory, db_ids[:INCIDENT_BATCH_SIZE])
+    documents, metadatas, out_ids = _build_incident_payload(first_incidents)
+    embeddings = await embedder.embed(documents)
+    embedder_id = embedder_identity(embedder)
+
+    await _rebuild_incidents(
+        client,
+        embedder,
+        session_factory,
+        db_ids,
+        embedder_id,
+        first=(first_incidents, documents, metadatas, out_ids, embeddings),
+    )
+
+    logger.info(
+        "Incidents reindexed: %d documents (embedder=%s)",
+        db_count,
+        embedder_id,
+    )
     return True
 
 
