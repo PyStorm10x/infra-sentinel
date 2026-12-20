@@ -539,9 +539,7 @@ async def analyze_incident(
     """
     settings = request.app.state.settings
     if not settings.gigachat_auth_key:
-        raise HTTPException(
-            status_code=503, detail="LLM недоступен: не настроен GIGACHAT_AUTH_KEY"
-        )
+        raise HTTPException(status_code=503, detail="LLM недоступен: не настроен GIGACHAT_AUTH_KEY")
 
     cache: dict[int, tuple[float, IncidentAiResponse]] = getattr(
         request.app.state, "ai_incident_cache", {}
