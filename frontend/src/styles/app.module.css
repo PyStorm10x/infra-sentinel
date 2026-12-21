@@ -1472,7 +1472,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 8px 2px;
-  min-height: 160px;
+  min-height: 360px;
 }
 .chatMsgUser,
 .chatMsgBot {
@@ -1482,6 +1482,9 @@
   font-size: 13.5px;
   line-height: 1.5;
   white-space: pre-wrap;
+}
+.chatMsgBot {
+  max-width: 96%;
 }
 .chatMsgUser {
   align-self: flex-end;

@@ -154,7 +154,7 @@ export const askDocs = async (
   const resp = await api.post<DocsAnswer>(
     '/docs/ask',
     { question, engine },
-    { timeout: engine === 'local' ? 120000 : 30000 },
+    { timeout: engine === 'local' ? 180000 : 90000 },
   )
   return resp.data
 }

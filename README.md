@@ -445,7 +445,7 @@ npm run dev
 - [Возможности платформы](docs/features.md)
 - [Конфигурация](docs/configuration.md)
 - [База знаний по стеку](docs/knowledge/README.md)
-- [Контент для SOC: мониторинг, инциденты, MITRE, SSH](docs/monitoring-basics.md)
+- [Контент для SOC: история, мониторинг, инциденты, MITRE, SSH](docs/soc/README.md)
 - [Индекс ADR](docs/adr/README.md)
 - [Индекс документации для разработчика](docs/INDEX.md)
 

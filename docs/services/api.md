@@ -59,7 +59,7 @@ GET /api/v1/incidents?status=OPEN&limit=5 HTTP/1.1
 - **`GET /api/v1/incidents/stream`** — SSE из Redis Pub/Sub `sentinel.incidents.new` с keep-alive каждые 15 секунд и заголовками `Cache-Control: no-cache`, `X-Accel-Buffering: no`.
 - **`POST /api/v1/incidents/search`** — семантический поиск top-5 в ChromaDB + опциональный ответ GigaChat.
 - **`POST /api/v1/settings/embedding-provider`** (admin) — меняет `settings.embedding_provider`/`local_embedding_model`, пересоздаёт `app.state.embedder = create_embedder(settings)` и ставит `_reindex_after_switch` в `BackgroundTasks`. Фоновая задача под `asyncio.Lock` проверяет актуальность embedder'а, запускает `reindex_chroma(force=True)` (при `DimensionMismatchError` — с `recreate=True`) и `index_docs(force=True)`.
-- **`POST /api/v1/docs/ask`** — RAG-чат по документации: эмбеддинг вопроса через `app.state.embedder`, поиск top-4 в `project_docs`, при несовпадении `stored_id` с фактическим провайдером — фоновая переиндексация `docs/`, генерация GigaChat-2 (`engine="gigachat"`) или `LocalLLM` (`engine="local"`). Подробно — [ADR 017](../adr/017-docs-rag-chat-local-llm.md).
+- **`POST /api/v1/docs/ask`** — RAG-чат по документации: эмбеддинг вопроса через `app.state.embedder`, поиск top-6 в `project_docs` (до 1200 символов на фрагмент), при несовпадении `stored_id` с фактическим провайдером — фоновая переиндексация `docs/`, генерация GigaChat-2 (`engine="gigachat"`, `max_tokens=1600`) или `LocalLLM` (`engine="local"`). Подробно — [ADR 017](../adr/017-docs-rag-chat-local-llm.md).
 
 ## 3. Что происходит в обработчике
 

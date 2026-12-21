@@ -56,7 +56,9 @@ RAG-чат `project_docs`.
 - **GigaChat/эмбеддинги/RAG/Isolation Forest** — AI-контур.
 - **Docker/Traefik/Prometheus/Grafana/Loki** — запуск и наблюдаемость.
 - **React/TypeScript/Vite** — SPA.
-- **SOC/MITRE** — предметная область; практические сценарии — в
-  `docs/monitoring-basics.md`, `docs/incident-response.md`, `docs/mitre-techniques.md`,
-  `docs/prometheus-guide.md`, `docs/security-glossary.md`, `docs/anomaly-detection.md`,
-  `docs/ssh-attacks.md`.
+- **SOC/MITRE** — предметная область; практические сценарии и история — в
+  `docs/soc/` (`README.md`, `soc-history.md`, `monitoring-basics.md`,
+  `incident-response.md`, `mitre-techniques.md`, `prometheus-guide.md`,
+  `security-glossary.md`, `anomaly-detection.md`, `ssh-attacks.md`,
+  `linux-logging.md`, `detection-engineering.md`, `threat-intelligence.md`,
+  `ai-in-soc.md`).

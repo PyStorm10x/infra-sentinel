@@ -14,9 +14,9 @@ import threading
 
 logger = logging.getLogger("infra-sentinel.local-llm")
 
-# Ограничения генерации: короткий ответ и небольшой контекст — важно для CPU.
+# Ограничения генерации: развёрнутый, но ограниченный ответ — важно для CPU.
 LOCAL_LLM_MAX_INPUT_TOKENS = 4096
-LOCAL_LLM_MAX_NEW_TOKENS = 220
+LOCAL_LLM_MAX_NEW_TOKENS = 800
 
 
 class LocalLLM:

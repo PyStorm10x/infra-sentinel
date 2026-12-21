@@ -42,7 +42,7 @@ Infra-Sentinel выполняет роль облегчённого SIEM для 
   Sudo and Sudo Caching).
 
 В проекте инциденты получают `mitre_technique_id`; справочник 10 ключевых
-техник — в `docs/mitre-techniques.md`.
+техник — в `docs/soc/mitre-techniques.md`.
 
 ## Уязвимости
 
@@ -78,5 +78,5 @@ Infra-Sentinel выполняет роль облегчённого SIEM для 
 - Фиксируйте действия и обоснования (комментарии к инциденту в Infra-Sentinel).
 - Приоритет — по влиянию на бизнес и подтверждённости, а не только по severity.
 
-Подробнее: `docs/security-glossary.md`, `docs/incident-response.md`,
-`docs/ssh-attacks.md`, `docs/anomaly-detection.md`.
+Подробнее: `docs/soc/security-glossary.md`, `docs/soc/incident-response.md`,
+`docs/soc/ssh-attacks.md`, `docs/soc/anomaly-detection.md`.

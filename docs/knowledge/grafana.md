@@ -84,4 +84,4 @@ docker compose -f deploy/docker-compose.yml exec grafana \
 
 - PromQL: [docs/knowledge/prometheus.md](prometheus.md)
 - Логи: [docs/knowledge/loki-promtail.md](loki-promtail.md)
-- Основы мониторинга: [docs/prometheus-guide.md](../prometheus-guide.md)
+- Основы мониторинга: [docs/soc/prometheus-guide.md](../soc/prometheus-guide.md)

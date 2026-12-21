@@ -59,7 +59,7 @@ flowchart LR
   которые приходят после `stripPrefix` Traefik (Swagger, прямые вызовы).
 - `lifespan`: создаёт `app.state.embedder` и запускает фоновую переиндексацию
   ChromaDB (`reindex_chroma` + `index_docs`, независимые try/except).
-- RAG-чат `/api/v1/docs/ask`: поиск top-4 чанков в `project_docs`, генерация
+- RAG-чат `/api/v1/docs/ask`: поиск top-6 чанков в `project_docs`, генерация
   GigaChat-2 или локальной LLM ([ADR 017](adr/017-docs-rag-chat-local-llm.md)).
 
 ### 2. Collector

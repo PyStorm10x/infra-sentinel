@@ -2,7 +2,7 @@
 
 RAG-пайплайн: эмбеддинг вопроса (embedder из app.state) → поиск top_k чанков
 в ChromaDB project_docs → GigaChat с контекстом. Публичный эндпоинт: витрина
-для интервьюеров. Расход ограничен: top_k=4, max_tokens=400.
+для интервьюеров. Расход ограничен: top_k=6, max_tokens=1600.
 """
 
 from __future__ import annotations
@@ -26,19 +26,21 @@ logger = logging.getLogger("infra-sentinel.docs-chat")
 router = APIRouter(prefix="/docs", tags=["docs"])
 
 ASK_SYSTEM_PROMPT = """Ты — ассистент по проекту Infra-Sentinel (SOC-мониторинг инфраструктуры с AI-анализом инцидентов).
-Отвечай на русском, кратко (до 150 слов), опираясь ТОЛЬКО на предоставленные фрагменты документации.
-Если ответа в контексте нет — честно скажи: «В документации этого нет».
-Не выдумывай. Форматируй перечисления маркерами."""
+Отвечай на русском, подробно и по делу (до 500 слов), опираясь ТОЛЬКО на предоставленные фрагменты документации.
+Структурируй ответ: сначала 1–2 предложения сути, затем ключевые пункты маркерами с конкретными деталями из документации (файлы, эндпоинты, параметры, названия модулей, значения по умолчанию).
+Не добавляй воду, вступления вроде «Конечно» и не повторяй вопрос. Если в документации есть примеры или цифры — приводи их.
+Если ответа в контексте нет — честно скажи: «В документации этого нет». Не выдумывай."""
 
 # Для небольшой локальной модели (Qwen2.5-0.5B) инструкции максимально короткие и
 # повторяются в конце пользовательского сообщения: маленькие модели лучше следуют
 # правилам, которые стоят ближе к вопросу, и не перегружаются длинным system-промптом.
 LOCAL_SYSTEM_PROMPT = """Ты — ассистент по проекту Infra-Sentinel. Отвечай только на русском языке.
 Используй только факты из фрагментов документации, которые пришлёт пользователь.
+Отвечай подробно, по делу, без воды.
 Не придумывай. Если ответа во фрагментах нет — напиши: «В документации этого нет»."""
 
-LOCAL_CHUNK_CHARS = 600
-LOCAL_MAX_WORDS = 120
+LOCAL_CHUNK_CHARS = 900
+LOCAL_MAX_WORDS = 400
 LOCAL_NO_ANSWER = "В документации этого нет"
 
 
@@ -57,8 +59,9 @@ def _build_local_user_prompt(question: str, hits: list[dict]) -> str:
     return (
         f"Фрагменты документации:\n{context}\n\n"
         f"Вопрос: {question}\n\n"
-        f"Ответь на русском языке, кратко (до {LOCAL_MAX_WORDS} слов), только по этим фрагментам. "
-        "Можно коротким списком с «- ». Не повторяй вопрос. "
+        f"Ответь на русском языке, подробно (до {LOCAL_MAX_WORDS} слов), только по этим фрагментам. "
+        "Сначала 1–2 предложения сути, затем пункты списком с «- » и конкретными деталями "
+        "(имена файлов, эндпоинты, параметры). Не повторяй вопрос, без вступлений. "
         f"Если ответа во фрагментах нет — напиши: «{LOCAL_NO_ANSWER}».\n"
         "Ответ:"
     )
@@ -127,7 +130,7 @@ async def ask_about_project(
         except Exception:
             return [], None
         stored_id = collection_embedder_id(collection)
-        res = collection.query(query_embeddings=[query_embedding], n_results=4)
+        res = collection.query(query_embeddings=[query_embedding], n_results=6)
         docs = res.get("documents", [[]])[0]
         metas = res.get("metadatas", [[]])[0]
         return [
@@ -161,7 +164,7 @@ async def ask_about_project(
         )
 
     # 3. Контекст → выбранная модель (GigaChat или локальная LLM)
-    context = "\n\n---\n".join(f"[{h['source']}]\n{h['text'][:800]}" for h in hits)
+    context = "\n\n---\n".join(f"[{h['source']}]\n{h['text'][:1200]}" for h in hits)
     user_prompt = f"Документация:\n{context}\n\nВопрос: {data.question}"
 
     if data.engine == "local":
@@ -192,7 +195,7 @@ async def ask_about_project(
                 verify_ssl_certs=settings.gigachat.verify_ssl,
                 model="GigaChat-2",
             )
-            resp = chat.chat({"messages": messages, "max_tokens": 400})
+            resp = chat.chat({"messages": messages, "max_tokens": 1600})
             if hasattr(resp, "choices") and resp.choices:
                 return resp.choices[0].message.content or ""
             if isinstance(resp, dict) and resp.get("choices"):

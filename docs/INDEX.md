@@ -5,7 +5,7 @@
 - **От запроса до таблицы:** [запуск стенда](infrastructure.md) → [разбор GET и POST в FastAPI](services/api.md) → [фильтры и таблица в React](../frontend/README.md).
 - **От измерения до инцидента:** [Collector](services/collector.md) → [модель данных](data-model.md) → [Analyzer](services/analyzer.md).
 - **Как устроен AI-контур:** [абстракция эмбеддингов](adr/014-embedder-abstraction-local-fallback.md) → [метаданные ChromaDB](adr/015-embedder-metadata-auto-reindex.md) → [RAG-чат и локальная LLM](adr/017-docs-rag-chat-local-llm.md).
-- **Для SOC-аналитика:** [основы мониторинга](monitoring-basics.md) → [реагирование на инциденты](incident-response.md) → [техники MITRE ATT&CK](mitre-techniques.md) → [SSH-атаки](ssh-attacks.md).
+- **Для SOC-аналитика:** [индекс раздела SOC](soc/README.md) → [история SOC](soc/soc-history.md) → [основы мониторинга](soc/monitoring-basics.md) → [реагирование на инциденты](soc/incident-response.md) → [техники MITRE ATT&CK](soc/mitre-techniques.md) → [SSH-атаки](soc/ssh-attacks.md).
 - **База знаний по стеку:** [docs/knowledge/](knowledge/README.md) — выжимки по Python, FastAPI, PostgreSQL, Docker, Traefik, React, Prometheus, Grafana, Loki, Redis, ChromaDB, GigaChat и др.
 
 Справочники описывают параметры и форматы, руководства объясняют выполнение кода, ADR фиксируют причины выбора технологий. Все markdown-файлы в `docs/` (кроме `README*`) автоматически индексируются в RAG-чат `project_docs`.
@@ -56,13 +56,19 @@
 
 | Документ | Что внутри |
 |----------|------------|
-| [docs/monitoring-basics.md](monitoring-basics.md) | Основы мониторинга серверов: метрики, load average, пороги, мониторинг vs алертинг |
-| [docs/incident-response.md](incident-response.md) | Жизненный цикл инцидента, триаж, сценарии brute-force/CPU/память |
-| [docs/mitre-techniques.md](mitre-techniques.md) | Топ-10 техник MITRE ATT&CK и их связь с типами событий |
-| [docs/prometheus-guide.md](prometheus-guide.md) | Prometheus, типы метрик, PromQL, чтение графиков Grafana |
-| [docs/security-glossary.md](security-glossary.md) | Глоссарий SOC-терминов |
-| [docs/anomaly-detection.md](anomaly-detection.md) | Детекция аномалий, Isolation Forest, интерпретация score |
-| [docs/ssh-attacks.md](ssh-attacks.md) | SSH-атаки, чтение auth.log, защита, действия аналитика |
+| [docs/soc/README.md](soc/README.md) | Индекс раздела SOC: маршруты чтения, хронология, соответствие стеку |
+| [docs/soc/soc-history.md](soc/soc-history.md) | История SOC, SIEM, SOAR, EDR, MITRE ATT&CK, Sigma, мониторинга (1980–2024) |
+| [docs/soc/monitoring-basics.md](soc/monitoring-basics.md) | Основы мониторинга серверов: observability, метрики, load average, пороги, мониторинг vs алертинг |
+| [docs/soc/incident-response.md](soc/incident-response.md) | Жизненный цикл инцидента, роли, триаж, сценарии brute-force/CPU/память, постмортем |
+| [docs/soc/mitre-techniques.md](soc/mitre-techniques.md) | Топ-10 техник MITRE ATT&CK, Linux-примеры и связь с типами событий |
+| [docs/soc/prometheus-guide.md](soc/prometheus-guide.md) | Prometheus: история, pull-модель, типы метрик, PromQL, Grafana, метрики проекта |
+| [docs/soc/security-glossary.md](soc/security-glossary.md) | Глоссарий SOC-терминов: SIEM/SOAR, MITRE/CVE/CVSS, RAG, triage, TP/FP |
+| [docs/soc/anomaly-detection.md](soc/anomaly-detection.md) | Детекция аномалий: статистика, Isolation Forest, интерпретация score, FP |
+| [docs/soc/ssh-attacks.md](soc/ssh-attacks.md) | SSH-атаки: история, чтение auth.log, признаки взлома, защита, действия аналитика |
+| [docs/soc/linux-logging.md](soc/linux-logging.md) | Логирование Linux: syslog, rsyslog, journald, auditd, ротация, целостность |
+| [docs/soc/detection-engineering.md](soc/detection-engineering.md) | Detection engineering: жизненный цикл детекции, Sigma, корреляция, метрики SOC |
+| [docs/soc/threat-intelligence.md](soc/threat-intelligence.md) | Threat intelligence: IoC, фиды, Pyramid of Pain, обогащение, CVE/EPSS/KEV |
+| [docs/soc/ai-in-soc.md](soc/ai-in-soc.md) | AI в SOC: история, где помогает LLM, риски, AI-контур Infra-Sentinel |
 
 ### База знаний по стеку
 
@@ -153,13 +159,20 @@ docs/
 ├── configuration.md             ← переменные окружения
 ├── development.md               ← разработка, тесты, CI/CD
 ├── features.md                  ← возможности платформы
-├── monitoring-basics.md         ┐
-├── incident-response.md         │
-├── mitre-techniques.md          │
-├── prometheus-guide.md          ├─ контент для SOC и RAG-чата
-├── security-glossary.md         │
-├── anomaly-detection.md         │
-├── ssh-attacks.md               ┘
+├── soc/                         ← контент для SOC и RAG-чата
+│   ├── README.md
+│   ├── soc-history.md
+│   ├── monitoring-basics.md
+│   ├── incident-response.md
+│   ├── mitre-techniques.md
+│   ├── prometheus-guide.md
+│   ├── security-glossary.md
+│   ├── anomaly-detection.md
+│   ├── ssh-attacks.md
+│   ├── linux-logging.md
+│   ├── detection-engineering.md
+│   ├── threat-intelligence.md
+│   └── ai-in-soc.md
 ├── architecture/
 │   └── overview.md
 ├── api/

@@ -710,10 +710,10 @@ function AskModal({ engine, onClose }: { engine: DocsEngine; onClose: () => void
         className={styles.modal}
         onClick={(e) => e.stopPropagation()}
         style={{
-          maxWidth: 600,
+          maxWidth: 780,
           display: 'flex',
           flexDirection: 'column',
-          maxHeight: '80vh',
+          maxHeight: '92vh',
         }}
         role="dialog"
         aria-modal="true"
